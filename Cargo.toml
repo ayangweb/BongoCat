@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/bongocat-app",
     "crates/bongocat-audio",
+    "crates/bongocat-deskpal",
     "crates/bongocat-i18n",
     "crates/bongocat-input",
     "crates/bongocat-ui-protocol",
