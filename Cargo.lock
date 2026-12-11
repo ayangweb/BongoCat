@@ -851,6 +851,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bongocat-deskpal"
+version = "2.4.1"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "bongocat-i18n"
 version = "2.4.1"
 dependencies = [
