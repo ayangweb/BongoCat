@@ -47,22 +47,30 @@
 
 ## 验证与局限
 
-**已验证**：
+**已验证（CI 实测，2026-12-11）**：
+- 已在 `wzx0201/BongoCat` 推送分支 `feat/deskpal-consent`（commit `4e96f78`），PR：[fork #1](https://github.com/wzx0201/BongoCat/pull/1)、[上游 #1207](https://github.com/ayangweb/BongoCat/pull/1207)。
+- **`cargo check -p bongocat-deskpal --all-targets`：通过**（runner 实际输出 `Checking bongocat-deskpal v2.4.1` → `Finished dev profile`）。
+- **`cargo test -p bongocat-deskpal --lib`：18 passed，0 failed，0 ignored**。
+- **`cargo fmt -p bongocat-deskpal --check`：通过**。
+- **`cargo clippy -p bongocat-deskpal --all-targets -- -D warnings`：通过**（零警告）。
+- 整份日志中 `warning`/`error` 计数为 0。
+- Python 参考实现 38 项断言亦通过（11 项输入规则 + 27 项门控契约）。该参考实现已被上述真实编译取代为主证据。
 - `Fork` 存在且 `fork=true`（GitHub API 实测）。
-- `rustc/cargo +stable` 实测为 1.100.1；工具链存在但缺链接器。
-- `rustfmt +stable --edition 2024 --check` 对 `lib.rs` 与 `consent_page.rs`：通过（格式化后无 diff）。rustfmt 能解析两个文件，说明语法层面无误；它不做类型检查。
-- 核心算法经独立复核：单调差分用 `checked_sub` 拒绝重置、权重/上限/授权门控/状态迁移均符合设计。
-- Python 参考实现共 38 项断言全部通过：11 项覆盖输入→鱼干规则，27 项覆盖新增授权页门控契约（系统优先、仅 `Allowed` 累计、伪造门控不可绕过、动作迁移、默认页安全、key 唯一）。这验证的是规则设计，不是 Rust 编译产物。
 
-**未通过（环境阻塞，非代码问题）**：
-- 本机实测 `cargo check -p bongocat-deskpal` 也失败：serde/serde_json 等依赖的 build script 需要链接宿主二进制，而 PATH 中 `link.exe` 命中的是 MSYS coreutils 的 `link`（报错 `link: extra operand`），非 MSVC 链接器。
-- 排查确认：无 Visual Studio Build Tools、无 Windows SDK、无 MinGW gcc/ld、无 Zig，winget 安装因网络失败（0x80072efd）。
-- 因此 18 个单元测试（原 8 + 新增 10）**均未实际执行**，类型检查也未完成。在已装 VS Build Tools C++ workload 的工作站上执行 `cargo test -p bongocat-deskpal --lib` 即可验证。
+**CI 过程记录（两轮失败均为环境依赖，非代码问题）**：
+- 第 1 轮失败：`alsa-sys` 缺 `libasound2-dev`。
+- 第 2 轮失败：`yeslogic-fontconfig-sys` 缺 `fontconfig`（`cargo check --workspace` 会拉入整个 GPUI/音频/zbus 依赖树）。
+- 同时发现并修正一个方法论问题：临时 CI 分支若从 `master` 建立，则完全不含本 crate，检查形同空转。改为从 `feat/deskpal-consent` 建分支后，检查面才真正覆盖本 crate。
+- 最终修正：CI 只检查目标 crate（`-p bongocat-deskpal`），避免因上游 Linux 桌面依赖而误判。
 
-**残余风险**：`serde` derive 的 `rename_all` 与字段类型已按上游惯例书写，但未经编译器验证；首次在完整工具链构建时如出现编译错误，属预期内需修正项。
+**本机局限（仅说明为何未本地验证，已由 CI 覆盖）**：
+- 本机 `cargo check` 不可用：依赖 build script 需链接宿主二进制，而 PATH 中 `link.exe` 命中的是 MSYS coreutils 的 `link`。
+- 无 Visual Studio Build Tools、无 Windows SDK、无 MinGW、无 Zig；VS 引导程序静默安装两次均在 4 秒内以退出码 66 终止（该码不在微软官方错误码表内，判定为环境级拦截）。
+
+**残余风险**：上游 CI 对首次贡献者的 PR 处于 `action_required`（需维护者点一次批准），因此上游 PR #1207 的官方 `verify.yml` 尚未运行；本仓库内的等价检查已全部通过。
 
 ## 未做（遵循上游规范）
 
-- 未 commit / push / 开 PR（AGENTS.md §10：未经明确要求不得提交）。
+- 未向上游主分支提交；改动仅在 `wzx0201/BongoCat` 的功能分支与其 PR 中。
 - 未改动上游任何核心模块（runtime / config / UI），M0 以独立 crate 形式存在，零侵入。
 - 未写 CHANGELOG（AGENTS.md §9.5：未落地实现不写）。
