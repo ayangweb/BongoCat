@@ -15,6 +15,7 @@ pub enum ApplicationLogContext {
     State(&'static str),
     Source(&'static str),
     Result(&'static str),
+    SystemCode(i64),
     Count(u64),
     Bytes(u64),
     Revision(u64),
@@ -34,6 +35,7 @@ impl ApplicationLogContext {
             Self::State(_) => "state",
             Self::Source(_) => "source",
             Self::Result(_) => "result",
+            Self::SystemCode(_) => "system_code",
             Self::Count(_) => "count",
             Self::Bytes(_) => "bytes",
             Self::Revision(_) => "revision",
@@ -55,6 +57,7 @@ impl ApplicationLogContext {
             | Self::Result(value)
             | Self::PreviousLevel(value)
             | Self::CurrentLevel(value) => value.to_owned(),
+            Self::SystemCode(value) => value.to_string(),
             Self::Count(value)
             | Self::Bytes(value)
             | Self::Revision(value)

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### 🐛 Bug Fixes
+
+- Prevented temporary macOS rendering errors during sleep and wake transitions from leaving the model window frozen.
+
 ## 2.4.1 - 2026-10-28
 
 ### 🎨 Interface

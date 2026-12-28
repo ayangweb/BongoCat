@@ -68,12 +68,13 @@ use bongocat_runtime::{
 };
 use image::ImageReader;
 use metal::{
-    Buffer, CommandQueue, CompileOptions, Device, MTLBlendFactor, MTLClearColor,
-    MTLCommandBufferStatus, MTLCullMode, MTLIndexType, MTLLoadAction, MTLOrigin, MTLPixelFormat,
-    MTLPrimitiveType, MTLRegion, MTLResourceOptions, MTLSamplerAddressMode, MTLSamplerMinMagFilter,
-    MTLSize, MTLStorageMode, MTLStoreAction, MTLTextureType, MTLTextureUsage, MTLWinding,
-    MetalLayer, RenderPassDescriptor, RenderPipelineDescriptor, RenderPipelineState,
-    SamplerDescriptor, SamplerState, Texture, TextureDescriptor, foreign_types::ForeignTypeRef,
+    Buffer, CommandBuffer, CommandBufferRef, CommandQueue, CompileOptions, Device, MTLBlendFactor,
+    MTLClearColor, MTLCommandBufferError, MTLCommandBufferStatus, MTLCullMode, MTLIndexType,
+    MTLLoadAction, MTLOrigin, MTLPixelFormat, MTLPrimitiveType, MTLRegion, MTLResourceOptions,
+    MTLSamplerAddressMode, MTLSamplerMinMagFilter, MTLSize, MTLStorageMode, MTLStoreAction,
+    MTLTextureType, MTLTextureUsage, MTLWinding, MetalLayer, RenderPassDescriptor,
+    RenderPipelineDescriptor, RenderPipelineState, SamplerDescriptor, SamplerState, Texture,
+    TextureDescriptor, foreign_types::ForeignTypeRef,
 };
 use objc2::{
     MainThreadMarker, MainThreadOnly, msg_send,
@@ -85,7 +86,7 @@ use objc2_app_kit::{
     NSEventMask, NSNormalWindowLevel, NSPanel, NSScreen, NSStatusWindowLevel, NSView,
     NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowLevel, NSWindowStyleMask,
 };
-use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSPoint, NSRect, NSSize};
+use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSError, NSPoint, NSRect, NSSize, ns_string};
 use objc2_quartz_core::CAMetalLayer as ObjcMetalLayer;
 use raw_window_handle::{AppKitWindowHandle, HandleError, HasWindowHandle, WindowHandle};
 use std::{

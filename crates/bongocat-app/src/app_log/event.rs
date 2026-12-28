@@ -6,6 +6,7 @@
 //! count that belongs to a moment the log was not in.
 
 use super::*;
+use bongocat_overlay::OverlayErrorDiagnostic;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ApplicationLogEvent {
@@ -29,6 +30,43 @@ impl ApplicationLogEvent {
 
     pub const fn started() -> Self {
         Self::new(ApplicationLogCode::Started)
+    }
+
+    pub fn overlay_tick_failed(diagnostic: OverlayErrorDiagnostic) -> Self {
+        Self::overlay_tick_event(ApplicationLogCode::ServiceFailed, "tick_failed", diagnostic)
+    }
+
+    pub fn overlay_tick_retrying(diagnostic: OverlayErrorDiagnostic) -> Self {
+        Self::overlay_tick_event(
+            ApplicationLogCode::ServiceDegraded,
+            "tick_retrying",
+            diagnostic,
+        )
+    }
+
+    pub fn overlay_tick_recovered() -> Self {
+        Self::new(ApplicationLogCode::ServiceRecovered)
+            .with_context(ApplicationLogContext::Service("overlay"))
+            .with_context(ApplicationLogContext::Reason("tick_recovered"))
+    }
+
+    fn overlay_tick_event(
+        code: ApplicationLogCode,
+        reason: &'static str,
+        diagnostic: OverlayErrorDiagnostic,
+    ) -> Self {
+        let mut event = Self::new(code)
+            .with_context(ApplicationLogContext::Service("overlay"))
+            .with_context(ApplicationLogContext::Reason(reason))
+            .with_context(ApplicationLogContext::Phase(diagnostic.phase))
+            .with_context(ApplicationLogContext::Result(diagnostic.code));
+        if let Some(state) = diagnostic.state {
+            event = event.with_context(ApplicationLogContext::State(state));
+        }
+        if let Some(code) = diagnostic.system_code {
+            event = event.with_context(ApplicationLogContext::SystemCode(code));
+        }
+        event
     }
 
     pub const fn shutdown_started() -> Self {

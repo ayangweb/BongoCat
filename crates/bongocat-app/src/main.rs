@@ -1203,6 +1203,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut overlay_placement_debouncer = OverlayPlacementDebouncer::default();
             let mut gamepad_connections = GamepadConnectionObserver::default();
             let mut retry_delay = None;
+            #[cfg(target_os = "macos")]
+            let mut overlay_retry: Option<bongocat_overlay::OverlayErrorDiagnostic> = None;
             let mut frame_pacer: Option<bongocat_runtime::FramePacer> = None;
             loop {
                 // Only the pacing inputs are read here. The overlay session reads
@@ -1268,6 +1270,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                         match result {
                             Ok(outcome) => {
+                                match outcome {
+                                    bongocat_overlay::OverlayTickOutcome::Retrying { diagnostic, .. }
+                                        if overlay_retry.is_none_or(|previous| {
+                                            previous.system_code.is_none() && diagnostic.system_code.is_some()
+                                        }) =>
+                                    {
+                                        frame_application_log.record(
+                                            ApplicationLogEvent::overlay_tick_retrying(diagnostic),
+                                        );
+                                        overlay_retry = Some(diagnostic);
+                                    }
+                                    bongocat_overlay::OverlayTickOutcome::Presented
+                                        if overlay_retry.take().is_some() =>
+                                    {
+                                        frame_application_log.record(
+                                            ApplicationLogEvent::overlay_tick_recovered(),
+                                        );
+                                    }
+                                    _ => {}
+                                }
                                 if let Ok(bounds) = coordinator
                                     .overlay
                                     .as_ref()
@@ -1299,9 +1321,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             Err(error) => {
                                 coordinator.frame_source_running = false;
                                 frame_application_log.record(
-                                    ApplicationLogEvent::new(ApplicationLogCode::ServiceFailed)
-                                        .with_context(ApplicationLogContext::Service("overlay"))
-                                        .with_context(ApplicationLogContext::Reason("tick_failed")),
+                                    ApplicationLogEvent::overlay_tick_failed(error.diagnostic()),
                                 );
                                 (
                                     false,
