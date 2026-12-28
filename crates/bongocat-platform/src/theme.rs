@@ -380,7 +380,7 @@ mod platform {
         // a window is shown or on a system-theme change, where DWM repaints for its own
         // reasons. Nudging the non-client area forces the new colour out immediately.
         // SAFETY: `hwnd` is alive for the duration of the call; the position arguments
-        // are all suppressed, so the call only triggers a non-client recalulation.
+        // are all suppressed, so the call only triggers a non-client recalculation.
         unsafe {
             SetWindowPos(
                 hwnd,
