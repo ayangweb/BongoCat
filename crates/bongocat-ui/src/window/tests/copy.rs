@@ -403,21 +403,27 @@ fn shortcut_scope_gates_have_their_own_localized_label() {
 }
 
 #[test]
-fn model_behavior_shortcut_copy_stays_aligned_between_scope_and_gate() {
-    for (language, scope_title, gate_title) in [
+fn shortcut_scope_copy_stays_aligned_between_scope_and_gate() {
+    for (language, window_scope, window_gate, model_scope, model_gate) in [
         (
             SettingsLanguage::English,
-            "Model behavior shortcuts",
-            "Enable model behavior shortcuts",
+            "Window and input shortcuts",
+            "Enable window and input shortcuts",
+            "Motion and expression shortcuts",
+            "Enable motion and expression shortcuts",
         ),
         (
             SettingsLanguage::ChineseSimplified,
-            "模型行为快捷键",
-            "启用模型行为快捷键",
+            "窗口与输入快捷键",
+            "启用窗口与输入快捷键",
+            "动作和表情快捷键",
+            "启用动作和表情快捷键",
         ),
     ] {
-        assert_eq!(ShortcutScope::Model.title(language), scope_title);
-        assert_eq!(ShortcutScope::Model.gate_label(language), gate_title);
+        assert_eq!(ShortcutScope::Window.title(language), window_scope);
+        assert_eq!(ShortcutScope::Window.gate_label(language), window_gate);
+        assert_eq!(ShortcutScope::Model.title(language), model_scope);
+        assert_eq!(ShortcutScope::Model.gate_label(language), model_gate);
     }
 }
 

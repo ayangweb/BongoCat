@@ -6,6 +6,10 @@
 
 - Prevented temporary macOS rendering errors during sleep and wake transitions from leaving the model window frozen.
 
+### 🎨 Interface
+
+- Renamed the shortcut groups and their switches to clearly describe the window, input, motion, and expression shortcuts they control.
+
 ## 2.4.1 - 2026-10-28
 
 ### 🎨 Interface
