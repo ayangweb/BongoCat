@@ -51,6 +51,217 @@ fn installed_models_get_default_keyboard_bindings() {
     assert_eq!(gamepad.hand_for_gamepad(GamepadButton::Select), None);
 }
 
+/// Imported split keyboards must use the hand whose directory actually ships
+/// drawable artwork for each key, while keeping the established hand whenever
+/// both sides can draw it.
+#[test]
+fn installed_keyboard_bindings_follow_the_models_artwork() {
+    let root = tempdir().expect("model root");
+    for (side, names) in [
+        ("left-keys", &["KeyA", "Num1", "LeftArrow"][..]),
+        (
+            "right-keys",
+            &[
+                "KeyH", "KeyJ", "Num6", "Enter", "Dot", "Shift", "Fn", "Globe",
+            ][..],
+        ),
+    ] {
+        let directory = root.path().join("resources").join(side);
+        fs::create_dir_all(&directory).expect("key directory");
+        for name in names {
+            fs::write(directory.join(format!("{name}.png")), b"key").expect("key image");
+        }
+    }
+    let images = KeyImageInventory::read(root.path());
+    let bindings = input_bindings_for_model(ModelOrigin::Installed, "split-keyboard", &images);
+    for (usage, expected, why) in [
+        (0x04, Some(HandSide::Left), "KeyA is in left-keys"),
+        (0x1e, Some(HandSide::Left), "Num1 is in left-keys"),
+        (
+            0x50,
+            Some(HandSide::Left),
+            "left arrow authored on the left",
+        ),
+        (0x0b, Some(HandSide::Right), "KeyH is in right-keys"),
+        (0x0d, Some(HandSide::Right), "KeyJ is in right-keys"),
+        (0x23, Some(HandSide::Right), "Num6 is in right-keys"),
+        (0x28, Some(HandSide::Right), "Enter is in right-keys"),
+        (0x37, Some(HandSide::Right), "Dot is in right-keys"),
+        (
+            0xe1,
+            Some(HandSide::Right),
+            "ShiftLeft falls back to shared Shift",
+        ),
+        (
+            0xe5,
+            Some(HandSide::Right),
+            "ShiftRight falls back to shared Shift",
+        ),
+        (0x3a, Some(HandSide::Right), "F1 falls back to Fn"),
+        (0x73, Some(HandSide::Right), "F24 falls back to Fn"),
+        (
+            0x58,
+            Some(HandSide::Right),
+            "keypad Enter falls back to Enter",
+        ),
+        (0x5e, Some(HandSide::Right), "keypad 6 falls back to Num6"),
+        (0x63, Some(HandSide::Right), "keypad . falls back to Dot"),
+        (
+            bongocat_render::GLOBE_KEY_USAGE,
+            Some(HandSide::Right),
+            "Globe is in right-keys",
+        ),
+        (0x05, None, "no B image on either side"),
+        (0x52, None, "no UpArrow image on either side"),
+    ] {
+        assert_eq!(
+            bindings.hand_for(PhysicalKey::from_hid_usage(usage)),
+            expected,
+            "0x{usage:04x}: {why}"
+        );
+    }
+}
+
+#[test]
+fn installed_keyboard_duplicate_artwork_keeps_the_existing_hand_preference() {
+    let root = tempdir().expect("model root");
+    for side in ["left-keys", "right-keys"] {
+        let directory = root.path().join("resources").join(side);
+        fs::create_dir_all(&directory).expect("key directory");
+        for name in ["KeyH", "UpArrow"] {
+            fs::write(directory.join(format!("{name}.png")), b"key").expect("key image");
+        }
+    }
+    let bindings = input_bindings_for_model(
+        ModelOrigin::Installed,
+        "duplicate-artwork",
+        &KeyImageInventory::read(root.path()),
+    );
+    assert_eq!(
+        bindings.hand_for(PhysicalKey::from_hid_usage(0x0b)),
+        Some(HandSide::Left),
+        "main block prefers the left hand when both sides ship the image"
+    );
+    assert_eq!(
+        bindings.hand_for(PhysicalKey::from_hid_usage(0x52)),
+        Some(HandSide::Right),
+        "arrows prefer the right hand when both sides ship the image"
+    );
+}
+
+#[test]
+fn preset_keyboard_bindings_ignore_artwork_in_the_other_hand_directory() {
+    let root = tempdir().expect("model root");
+    for (side, names) in [
+        ("left-keys", &["UpArrow"][..]),
+        ("right-keys", &["KeyH", "Enter"][..]),
+    ] {
+        let directory = root.path().join("resources").join(side);
+        fs::create_dir_all(&directory).expect("key directory");
+        for name in names {
+            fs::write(directory.join(format!("{name}.png")), b"key").expect("key image");
+        }
+    }
+    let images = KeyImageInventory::read(root.path());
+    for id in ["standard", "keyboard"] {
+        let bindings = input_bindings_for_model(ModelOrigin::Preset, id, &images);
+        assert_eq!(
+            bindings.hand_for(PhysicalKey::from_hid_usage(0x0b)),
+            None,
+            "{id}: a preset must not bind a right-keys image in the left-hand block"
+        );
+        assert_eq!(
+            bindings.hand_for(PhysicalKey::from_hid_usage(0x28)),
+            None,
+            "{id}: a preset must not bind a right-keys Enter in the left-hand block"
+        );
+        assert_eq!(
+            bindings.hand_for(PhysicalKey::from_hid_usage(0x52)),
+            None,
+            "{id}: a preset must not bind a left-keys arrow in the right-hand cluster"
+        );
+    }
+}
+
+/// Exercise activation, runtime paw state, overlay resolution and release with
+/// a real installed model whose H artwork sits in `right-keys` instead of the
+/// preset's `left-keys`.
+#[test]
+fn installed_right_hand_keyboard_press_reaches_the_render_frame_and_releases() {
+    const KEY_H: u16 = 0x0b;
+    let base = tempdir().expect("temp directory");
+    let layout = StorageLayout::under(base.path(), BUILD_ENVIRONMENT);
+    let model_root = layout.models.join("split-keyboard");
+    copy_fixture_tree(&repository_preset_root().join("keyboard"), &model_root);
+    fs::rename(
+        model_root.join("resources/left-keys/KeyH.png"),
+        model_root.join("resources/right-keys/KeyH.png"),
+    )
+    .expect("move H artwork to the right hand");
+    let mut application = Application::start_with_layout_internal(
+        layout,
+        repository_preset_root().as_path(),
+        true,
+        Language::English,
+    )
+    .expect("start rendering application");
+    let token = application
+        .prepare_model(ModelOrigin::Installed, "split-keyboard")
+        .expect("prepare imported model");
+    let consumer = application.take_render_consumer().expect("render consumer");
+    let frame = wait_for_model_commit_frame(&consumer, token);
+    let resources = Arc::clone(&frame.resources);
+    consumer
+        .report_model_commit(ModelCommitFeedback {
+            token: frame.model_commit.expect("commit token"),
+            outcome: ModelCommitOutcome::Prepared,
+        })
+        .expect("commit imported model");
+    application
+        .runtime_client()
+        .wait_for_command(token.command_sequence, RUNTIME_TIMEOUT)
+        .expect("activate imported model");
+    let input = application.input_producer();
+    for (sequence, edge) in [(1, InputEdge::Down), (2, InputEdge::Up)] {
+        let published = input
+            .publish(InputEvent::Edge {
+                control: InputControl::Key(PhysicalKey::from_hid_usage(KEY_H)),
+                edge,
+                source: InputSource::Capture,
+                at: MonotonicMillis::new(sequence),
+            })
+            .expect("key edge");
+        let snapshot = application
+            .runtime_client()
+            .wait_for_input_sequence(published, RUNTIME_TIMEOUT)
+            .expect("key projection");
+        let pressed = edge == InputEdge::Down;
+        assert_eq!(snapshot.model_input.right_hand_down, pressed);
+        assert!(!snapshot.model_input.left_hand_down);
+        if pressed {
+            let press = snapshot
+                .model_input
+                .key_presses
+                .iter()
+                .next()
+                .expect("H press");
+            assert_eq!(press.key, KeyIdentity::Keyboard(KEY_H));
+            assert_eq!(press.side, KeySide::Right);
+            let rendered = wait_for_render_frame(&consumer, |snapshot| {
+                snapshot.active_keys.iter().any(|overlay| {
+                    let asset = &resources.key_assets[overlay.asset_id.index()];
+                    asset.name == "KeyH" && asset.side == KeySide::Right
+                })
+            });
+            assert_eq!(rendered.snapshot.active_keys.len(), 1);
+        } else {
+            assert!(snapshot.model_input.key_presses.iter().next().is_none());
+            wait_for_render_frame(&consumer, |snapshot| snapshot.active_keys.is_empty());
+        }
+    }
+    application.shutdown().expect("clean shutdown");
+}
+
 /// `InputState::model_snapshot` drops any press without a hand assignment, so
 /// a function key missing from this map can never draw its `Fn.png` overlay.
 #[test]

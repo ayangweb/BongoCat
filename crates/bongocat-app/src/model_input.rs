@@ -44,15 +44,19 @@ pub(crate) fn input_bindings_for_model(
     key_images: &KeyImageInventory,
 ) -> InputBindings {
     pub(crate) const RIGHT_ARROW: PhysicalKey = PhysicalKey::from_hid_usage(0x4f);
-    // Installed models have no per-model binding configuration yet. They must
-    // not fall back to an empty map: `InputState::model_snapshot` drops any
-    // key press without a hand assignment, which silently disabled key
-    // overlays (and paw motion) for every imported third-party model. Default
-    // them to the same keyboard mapping as the "standard"/"keyboard" presets;
-    // each key still has to survive the artwork check below, so a model without
-    // assets for a side simply reacts to nothing on that side.
-    let keyboard_model =
-        origin == ModelOrigin::Installed || matches!(model_id, "standard" | "keyboard");
+    if origin == ModelOrigin::Installed {
+        // Installed models have no per-model binding configuration yet. They
+        // must not fall back to an empty map: `InputState::model_snapshot`
+        // drops any key press without a hand assignment, which silently
+        // disabled key overlays (and paw motion) for every imported third-party
+        // model. An imported model may also put a key's artwork under either
+        // hand's directory, so resolve each supported usage against both sides.
+        return InputBindings::with_gamepad_hands(
+            installed_keyboard_hands(key_images),
+            gamepad_hands_for_model(key_images),
+        );
+    }
+    let keyboard_model = matches!(model_id, "standard" | "keyboard");
     let mut key_hands = BTreeMap::new();
     if keyboard_model {
         // Every key of the standard 104/105-key layout belongs to the left hand
@@ -117,12 +121,54 @@ pub(crate) fn input_bindings_for_model(
             key_images,
         );
     }
-    if origin == ModelOrigin::Installed || matches!(model_id, "keyboard" | "gamepad") {
+    if matches!(model_id, "keyboard" | "gamepad") {
         for usage in RIGHT_ARROW.hid_usage()..=0x52 {
             bind_drawable_key(&mut key_hands, usage, HandSide::Right, key_images);
         }
     }
     InputBindings::with_gamepad_hands(key_hands, gamepad_hands_for_model(key_images))
+}
+
+/// Bind every supported keyboard usage of an installed model to the hand whose
+/// directory ships drawable artwork for it.
+///
+/// Preset models keep the static layout (main block on the left, arrows on the
+/// right). Imported models do not have to follow that split: a converted
+/// split-keyboard model can put `KeyH.png` or `Enter.png` under `right-keys`,
+/// and the renderer only resolves an overlay against the pressed side. Try the
+/// established side first so artwork present on both sides keeps its old hand,
+/// then fall back to the other side; a key missing from both directories stays
+/// unbound and therefore inert.
+fn installed_keyboard_hands(key_images: &KeyImageInventory) -> BTreeMap<PhysicalKey, HandSide> {
+    let mut key_hands = BTreeMap::new();
+    for usage in 0x04..=0x65 {
+        let preferred = if (0x4f..=0x52).contains(&usage) {
+            HandSide::Right
+        } else {
+            HandSide::Left
+        };
+        bind_drawable_key_on_either_hand(&mut key_hands, usage, preferred, key_images);
+    }
+    // F13 … F24 sit above the block; F1 … F12 are already covered by the loop
+    // above, and binding them again is harmless because both passes prefer the
+    // same hand.
+    for (first, last) in FUNCTION_KEY_USAGES {
+        for usage in first..=last {
+            bind_drawable_key_on_either_hand(&mut key_hands, usage, HandSide::Left, key_images);
+        }
+    }
+    // Keypad `=`, the eight modifier usages and the Apple Fn / globe key.
+    bind_drawable_key_on_either_hand(&mut key_hands, 0x67, HandSide::Left, key_images);
+    for usage in 0xe0..=0xe7 {
+        bind_drawable_key_on_either_hand(&mut key_hands, usage, HandSide::Left, key_images);
+    }
+    bind_drawable_key_on_either_hand(
+        &mut key_hands,
+        bongocat_render::GLOBE_KEY_USAGE,
+        HandSide::Left,
+        key_images,
+    );
+    key_hands
 }
 
 /// The hand each gamepad button is drawn with, decided by the model's own
@@ -186,5 +232,31 @@ pub(crate) fn bind_drawable_key(
     };
     if key_images.can_draw(key_side, hid_usage) {
         key_hands.insert(PhysicalKey::from_hid_usage(hid_usage), side);
+    }
+}
+
+/// Bind one key to `preferred` when that hand can draw it, otherwise to the
+/// other hand. Imported models can place any key's artwork in either directory;
+/// keeping the preferred hand first preserves the old assignment whenever both
+/// sides ship the image.
+fn bind_drawable_key_on_either_hand(
+    key_hands: &mut BTreeMap<PhysicalKey, HandSide>,
+    hid_usage: u16,
+    preferred: HandSide,
+    key_images: &KeyImageInventory,
+) {
+    let other = match preferred {
+        HandSide::Left => HandSide::Right,
+        HandSide::Right => HandSide::Left,
+    };
+    for side in [preferred, other] {
+        let key_side = match side {
+            HandSide::Left => KeySide::Left,
+            HandSide::Right => KeySide::Right,
+        };
+        if key_images.can_draw(key_side, hid_usage) {
+            key_hands.insert(PhysicalKey::from_hid_usage(hid_usage), side);
+            return;
+        }
     }
 }
