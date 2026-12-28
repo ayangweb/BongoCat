@@ -116,14 +116,16 @@ pub(crate) fn overlay_bounds_visible(mtm: MainThreadMarker, bounds: OverlayWindo
 
 pub(crate) fn rounded_i32(value: f64) -> Result<i32, OverlayError> {
     if !value.is_finite() || value < f64::from(i32::MIN) || value > f64::from(i32::MAX) {
-        return Err(OverlayError::new("overlay window coordinate is invalid"));
+        return Err(OverlayError::new("overlay window coordinate is invalid")
+            .with_diagnostic("window_geometry", "invalid_coordinate"));
     }
     Ok(value.round() as i32)
 }
 
 pub(crate) fn rounded_u32(value: f64) -> Result<u32, OverlayError> {
     if !value.is_finite() || value < 0.0 || value > f64::from(u32::MAX) {
-        return Err(OverlayError::new("overlay window dimension is invalid"));
+        return Err(OverlayError::new("overlay window dimension is invalid")
+            .with_diagnostic("window_geometry", "invalid_dimension"));
     }
     Ok(value.round() as u32)
 }

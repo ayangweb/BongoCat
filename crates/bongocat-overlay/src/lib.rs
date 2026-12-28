@@ -120,7 +120,7 @@ pub(crate) use timing::FrameTimingCollector;
 // the items the crate root re-exports are named here rather than left to it.
 pub use bounds::{OverlaySessionOptions, OverlayWindowBounds};
 pub use cover::{ModelCoverCaptureSession, capture_model_cover};
-pub use error::OverlayError;
+pub use error::{OverlayError, OverlayErrorDiagnostic};
 pub use plugin_layer::{
     OverlayPluginInteraction, OverlayPluginLayer, OverlayPluginTargets, PluginLayerChange,
     plugin_interaction_at,

@@ -104,16 +104,12 @@ impl ProductOverlaySession {
         let mut retry_backoff = FrameRetryBackoff::default();
         let mut pending_initial_model_commit = None;
         if runtime_client.snapshot().overlay_visible {
-            match overlay.draw(true) {
-                Ok(()) => {
-                    retry_backoff.record_success();
-                    if let Err(error) = overlay.set_visible(true) {
-                        reject_model_commit(&runtime_client, &render_consumer, token)?;
-                        return Err(error);
-                    }
-                    frames_presented = 1;
-                }
-                Err(error) if error.is_temporary_presentation_unavailable() => {
+            match overlay.draw(true).and_then(|()| overlay.set_visible(true)) {
+                Ok(()) => frames_presented = 1,
+                Err(error)
+                    if error.is_temporary_presentation_unavailable()
+                        || error.is_retryable_frame_failure() =>
+                {
                     pending_initial_model_commit = Some(token);
                     let _ = retry_backoff.register_temporary_failure();
                 }
@@ -210,11 +206,31 @@ impl ProductOverlaySession {
     }
 
     pub(crate) fn tick(&mut self) -> Result<OverlayTickOutcome, OverlayError> {
+        match self.tick_frame() {
+            Err(error) if error.is_retryable_frame_failure() => Ok(OverlayTickOutcome::Retrying {
+                delay: self.retry_backoff.register_temporary_failure(),
+                diagnostic: error.diagnostic(),
+            }),
+            outcome => outcome,
+        }
+    }
+
+    fn tick_frame(&mut self) -> Result<OverlayTickOutcome, OverlayError> {
         let runtime_snapshot = self.runtime_client.snapshot();
         if runtime_snapshot.state == RuntimeState::Stopped {
-            return Err(OverlayError::new(
-                "runtime stopped while the product overlay was active",
-            ));
+            return Err(
+                OverlayError::new("runtime stopped while the product overlay was active")
+                    .with_diagnostic("runtime_snapshot", "runtime_stopped"),
+            );
+        }
+        // A pending command can still read the model's shared buffers.
+        if let Err(error) = self.overlay.poll_pending_command() {
+            if !error.is_retryable_frame_failure()
+                && let Some(token) = self.pending_initial_model_commit.take()
+            {
+                reject_model_commit(&self.runtime_client, &self.render_consumer, token)?;
+            }
+            return Err(error);
         }
         // The pointer capture mode is read fresh every frame and pushed to the
         // input service, which is the only component that sees the device's
@@ -250,14 +266,19 @@ impl ProductOverlaySession {
                 // first frame is presented, not after.
                 upload_plugin_layer(&mut replacement, self.hud_layer.layer());
                 if runtime_snapshot.overlay_visible {
-                    match replacement.draw(self.frames_presented == 0) {
+                    match replacement
+                        .draw(self.frames_presented == 0)
+                        .and_then(|()| replacement.set_visible(true))
+                    {
                         Ok(()) => self.retry_backoff.record_success(),
                         Err(error) if error.is_temporary_presentation_unavailable() => {
                             return Ok(self.defer_drawable_unavailable());
                         }
-                        Err(error) => return Err(error),
+                        Err(error) => {
+                            self.overlay.keep_candidate_fence(&mut replacement);
+                            return Err(error);
+                        }
                     }
-                    replacement.set_visible(true)?;
                     self.frames_presented = self.frames_presented.saturating_add(1);
                 }
                 self.overlay = replacement;
@@ -324,12 +345,8 @@ impl ProductOverlaySession {
         }
 
         if let Some(token) = self.pending_initial_model_commit {
-            match self.overlay.draw(true) {
+            match self.present_current_frame(true, overlay_visible) {
                 Ok(()) => {
-                    self.retry_backoff.record_success();
-                    if overlay_visible {
-                        self.overlay.set_visible(true)?;
-                    }
                     report_model_commit(
                         &self.runtime_client,
                         &self.render_consumer,
@@ -347,6 +364,7 @@ impl ProductOverlaySession {
                 Err(error) if error.is_temporary_presentation_unavailable() => {
                     return Ok(self.defer_drawable_unavailable());
                 }
+                Err(error) if error.is_retryable_frame_failure() => return Err(error),
                 Err(error) => {
                     reject_model_commit(&self.runtime_client, &self.render_consumer, token)?;
                     return Err(error);
@@ -386,15 +404,14 @@ impl ProductOverlaySession {
                             self.model_commit_rejections.saturating_add(1);
                         let _ = error;
                         if overlay_visible {
-                            match self.overlay.draw(self.frames_presented == 0) {
-                                Ok(()) => self.retry_backoff.record_success(),
+                            match self.present_current_frame(self.frames_presented == 0, true) {
+                                Ok(()) => {}
                                 Err(error) if error.is_temporary_presentation_unavailable() => {
                                     return Ok(self.defer_drawable_unavailable());
                                 }
                                 Err(error) => return Err(error),
                             }
                             self.frames_presented = self.frames_presented.saturating_add(1);
-                            self.overlay.set_visible(true)?;
                             return Ok(OverlayTickOutcome::Presented);
                         }
                         return Ok(OverlayTickOutcome::Hidden);
@@ -407,7 +424,6 @@ impl ProductOverlaySession {
                 upload_plugin_layer(&mut replacement, self.hud_layer.layer());
                 let candidate = match replacement.draw(true) {
                     Ok(()) => {
-                        self.retry_backoff.record_success();
                         if overlay_visible {
                             replacement.set_visible(true)
                         } else {
@@ -421,21 +437,25 @@ impl ProductOverlaySession {
                     Err(error) => Err(error),
                 };
                 if let Err(error) = candidate {
+                    if error.is_retryable_frame_failure() {
+                        self.overlay.keep_candidate_fence(&mut replacement);
+                        self.pending_model_frame = Some(frame);
+                        return Err(error);
+                    }
                     if let Some(token) = frame.model_commit {
                         reject_model_commit(&self.runtime_client, &self.render_consumer, token)?;
                         self.model_commit_rejections =
                             self.model_commit_rejections.saturating_add(1);
                         let _ = error;
                         if overlay_visible {
-                            match self.overlay.draw(self.frames_presented == 0) {
-                                Ok(()) => self.retry_backoff.record_success(),
+                            match self.present_current_frame(self.frames_presented == 0, true) {
+                                Ok(()) => {}
                                 Err(error) if error.is_temporary_presentation_unavailable() => {
                                     return Ok(self.defer_drawable_unavailable());
                                 }
                                 Err(error) => return Err(error),
                             }
                             self.frames_presented = self.frames_presented.saturating_add(1);
-                            self.overlay.set_visible(true)?;
                             return Ok(OverlayTickOutcome::Presented);
                         }
                         return Ok(OverlayTickOutcome::Hidden);
@@ -455,6 +475,7 @@ impl ProductOverlaySession {
                 }
                 self.last_frame = frame.clone();
                 self.previous_snapshot = frame.snapshot;
+                self.retry_backoff.record_success();
                 self.overlay = replacement;
                 let mtm = MainThreadMarker::new().ok_or_else(|| {
                     OverlayError::new("macOS overlay model update lost the main thread")
@@ -493,22 +514,32 @@ impl ProductOverlaySession {
                     self.model_commit_rejections = self.model_commit_rejections.saturating_add(1);
                     let _ = error;
                 }
-                Err(error) => return Err(error),
+                Err(error) => {
+                    return Err(error.with_diagnostic("model_sync", "snapshot_rejected"));
+                }
             }
         }
         if !overlay_visible {
             return Ok(OverlayTickOutcome::Hidden);
         }
-        match self.overlay.draw(self.frames_presented == 0) {
-            Ok(()) => self.retry_backoff.record_success(),
+        match self.present_current_frame(self.frames_presented == 0, true) {
+            Ok(()) => {}
             Err(error) if error.is_temporary_presentation_unavailable() => {
                 return Ok(self.defer_drawable_unavailable());
             }
             Err(error) => return Err(error),
         }
         self.frames_presented = self.frames_presented.saturating_add(1);
-        self.overlay.set_visible(true)?;
         Ok(OverlayTickOutcome::Presented)
+    }
+
+    fn present_current_frame(&mut self, verify: bool, visible: bool) -> Result<(), OverlayError> {
+        self.overlay.draw(verify)?;
+        if visible {
+            self.overlay.set_visible(true)?;
+        }
+        self.retry_backoff.record_success();
+        Ok(())
     }
 
     pub(crate) fn defer_drawable_unavailable(&mut self) -> OverlayTickOutcome {

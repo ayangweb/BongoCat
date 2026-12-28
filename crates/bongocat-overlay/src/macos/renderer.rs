@@ -14,11 +14,17 @@ pub(crate) const RUNTIME_TIMEOUT: Duration = Duration::from_millis(250);
 
 pub(crate) const METAL_COMPLETION_TIMEOUT: Duration = Duration::from_secs(2);
 
+struct PendingCommand {
+    command: CommandBuffer,
+    candidate: bool,
+}
+
 pub(crate) struct NativeOverlay {
     pub(crate) panel: ManuallyDrop<Retained<NSPanel>>,
     pub(crate) device: Device,
     pub(crate) layer: MetalLayer,
     pub(crate) queue: CommandQueue,
+    pending_command: Option<PendingCommand>,
     pub(crate) pipelines: Pipelines,
     pub(crate) sampler: SamplerState,
     pub(crate) model_generation: u64,
@@ -172,6 +178,7 @@ impl NativeOverlay {
             device: device.clone(),
             layer,
             queue: device.new_command_queue(),
+            pending_command: None,
             pipelines,
             sampler,
             model_generation: frame.model_generation,
@@ -338,7 +345,9 @@ impl NativeOverlay {
                 self.panel.orderFrontRegardless();
             }
             if !self.panel.isVisible() {
-                return Err(OverlayError::new("macOS overlay did not become visible"));
+                return Err(OverlayError::new("macOS overlay did not become visible")
+                    .with_diagnostic("window_visibility", "window_not_visible")
+                    .retryable());
             }
         } else if self.panel.isVisible() {
             self.panel.orderOut(None);
@@ -383,19 +392,54 @@ impl NativeOverlay {
         Ok(true)
     }
 
+    pub(crate) fn poll_pending_command(&mut self) -> Result<(), OverlayError> {
+        let Some(pending) = self.pending_command.as_ref() else {
+            return Ok(());
+        };
+        let status = pending.command.status();
+        match status {
+            MTLCommandBufferStatus::Completed => {
+                self.pending_command = None;
+                Ok(())
+            }
+            MTLCommandBufferStatus::Error => {
+                // Candidate errors must not take down the already working model.
+                let retry = pending.candidate.then_some(()).ok_or_else(|| {
+                    metal_command_failure(status, metal_error_code(&pending.command))
+                });
+                self.pending_command = None;
+                retry
+            }
+            _ => Err(metal_command_failure(status, None)),
+        }
+    }
+
+    /// Keep a timed-out candidate command fenced across retries, rather than
+    /// allocating a new candidate each tick while older commands are in flight.
+    pub(crate) fn keep_candidate_fence(&mut self, candidate: &mut Self) {
+        if let Some(mut pending) = candidate.pending_command.take() {
+            debug_assert!(self.pending_command.is_none());
+            // The queue uses commandBuffer, which retains its GPU resources
+            // until completion even when the candidate window is dropped.
+            pending.candidate = true;
+            self.pending_command = Some(pending);
+        }
+    }
+
     pub(crate) fn draw_in_autorelease_pool(
-        &self,
+        &mut self,
         verify_frame: bool,
         capture_frame: bool,
     ) -> Result<Option<CapturedFrame>, OverlayError> {
+        self.poll_pending_command()?;
         let drawable = self.layer.next_drawable().ok_or_else(|| {
             OverlayError::temporary_presentation_unavailable("CAMetalLayer returned no drawable")
         })?;
         let pass = RenderPassDescriptor::new();
-        let attachment = pass
-            .color_attachments()
-            .object_at(0)
-            .ok_or_else(|| OverlayError::new("Metal color attachment is unavailable"))?;
+        let attachment = pass.color_attachments().object_at(0).ok_or_else(|| {
+            OverlayError::new("Metal color attachment is unavailable")
+                .with_diagnostic("metal_frame_setup", "color_attachment_unavailable")
+        })?;
         attachment.set_texture(Some(drawable.texture()));
         attachment.set_load_action(MTLLoadAction::Clear);
         attachment.set_store_action(MTLStoreAction::Store);
@@ -665,8 +709,10 @@ impl NativeOverlay {
         // block, and the block owns the `Arc` it signals through, so the flag
         // outlives this frame even when the wait below gives up first.
         let command_buffer_object: NonNull<AnyObject> =
-            NonNull::new(command_buffer.as_ptr() as *mut AnyObject)
-                .ok_or_else(|| OverlayError::new("Metal returned a null command buffer"))?;
+            NonNull::new(command_buffer.as_ptr() as *mut AnyObject).ok_or_else(|| {
+                OverlayError::new("Metal returned a null command buffer")
+                    .with_diagnostic("metal_frame_setup", "command_buffer_unavailable")
+            })?;
         unsafe {
             let () = msg_send![command_buffer_object, addCompletedHandler: &*handler];
         }
@@ -687,11 +733,23 @@ impl NativeOverlay {
                 }
             }
         }
-        if command_buffer.status() != MTLCommandBufferStatus::Completed {
-            return Err(OverlayError::new(format!(
-                "Metal command buffer ended with {:?}",
-                command_buffer.status()
-            )));
+        match command_buffer.status() {
+            MTLCommandBufferStatus::Completed => {}
+            status @ MTLCommandBufferStatus::Error => {
+                return Err(metal_command_failure(
+                    status,
+                    metal_error_code(command_buffer),
+                ));
+            }
+            status => {
+                // The CPU cannot rewrite shared vertex/uniform buffers while
+                // Metal can still read them. Hold this fence across frame ticks.
+                self.pending_command = Some(PendingCommand {
+                    command: command_buffer.to_owned(),
+                    candidate: false,
+                });
+                return Err(metal_command_failure(status, None));
+            }
         }
         if verify_frame {
             verify_frame_smoke(drawable.texture())?;
@@ -704,6 +762,50 @@ impl NativeOverlay {
 
     pub(crate) fn current_allocated_size(&self) -> u64 {
         self.device.current_allocated_size()
+    }
+}
+
+fn metal_error_code(command: &CommandBufferRef) -> Option<i64> {
+    // SAFETY: metal and objc2 use the same Objective-C ABI. An MTLCommandBuffer
+    // implements -error, which returns a nullable NSError at +0. objc2 retains it.
+    let error: Option<Retained<NSError>> =
+        unsafe { msg_send![command.as_ptr().cast::<AnyObject>(), error] };
+    let error = error?;
+    (&*error.domain() == ns_string!("MTLCommandBufferErrorDomain")).then(|| error.code() as i64)
+}
+
+pub(crate) fn metal_command_failure(
+    status: MTLCommandBufferStatus,
+    code: Option<i64>,
+) -> OverlayError {
+    let state = match status {
+        MTLCommandBufferStatus::NotEnqueued => "not_enqueued",
+        MTLCommandBufferStatus::Enqueued => "enqueued",
+        MTLCommandBufferStatus::Committed => "committed",
+        MTLCommandBufferStatus::Scheduled => "scheduled",
+        MTLCommandBufferStatus::Completed => unreachable!("completion is not an error"),
+        MTLCommandBufferStatus::Error => "error",
+    };
+    let pending = status != MTLCommandBufferStatus::Error;
+    let error = OverlayError::new(format!(
+        "Metal command buffer ended with {status:?} (code: {code:?})"
+    ))
+    .with_diagnostic(
+        "metal_command_buffer",
+        if pending {
+            "completion_pending"
+        } else {
+            "command_failed"
+        },
+    )
+    .with_system_status(state, code);
+    if pending
+        || code == Some(MTLCommandBufferError::NotPermitted as i64)
+        || code == Some(MTLCommandBufferError::Timeout as i64)
+    {
+        error.retryable()
+    } else {
+        error
     }
 }
 

@@ -30,12 +30,16 @@ pub enum OverlayTickOutcome {
     Presented,
     Hidden,
     Deferred(Duration),
+    Retrying {
+        delay: Duration,
+        diagnostic: crate::OverlayErrorDiagnostic,
+    },
 }
 
 impl OverlayTickOutcome {
     pub const fn retry_after(self) -> Option<Duration> {
         match self {
-            Self::Deferred(delay) => Some(delay),
+            Self::Deferred(delay) | Self::Retrying { delay, .. } => Some(delay),
             Self::Presented | Self::Hidden => None,
         }
     }
