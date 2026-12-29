@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### ✨ Features
+
+- Added window tracking so the model window can attach to a specific desktop window and follow its position, size, window level, and visibility from Settings or the model window context menu.
+
 ### 🐛 Bug Fixes
 
 - Prevented temporary macOS rendering errors during sleep and wake transitions from leaving the model window frozen.

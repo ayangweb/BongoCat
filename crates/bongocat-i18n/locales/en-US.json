@@ -419,6 +419,35 @@
       },
       "maximum_fps": {
         "label": "Maximum FPS"
+      },
+      "window_tracking": {
+        "title": "Window tracking",
+        "enabled": {
+          "label": "Follow a specific window",
+          "description": "Attach the cat to a window so it moves, resizes, and hides like a widget of that window."
+        },
+        "target": {
+          "label": "Target window",
+          "none": "None",
+          "refresh": "Refresh window list"
+        },
+        "anchor": {
+          "label": "Anchor position",
+          "options": {
+            "top_left": "Top left",
+            "top_center": "Top center",
+            "top_right": "Top right",
+            "bottom_left": "Bottom left",
+            "bottom_center": "Bottom center",
+            "bottom_right": "Bottom right"
+          }
+        },
+        "scale_with_window": {
+          "label": "Scale with target window"
+        },
+        "hide_when_unavailable": {
+          "label": "Hide when target window is minimized or closed"
+        }
       }
     },
     "models": {

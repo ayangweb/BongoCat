@@ -152,6 +152,38 @@ impl SettingsView {
                 }
             });
         }
+        {
+            let options = window_tracking_target_options(
+                &self.trackable_windows,
+                &snapshot.window_tracking,
+                snapshot.resolved_language,
+            );
+            let selected = options
+                .iter()
+                .find(|option| option.matches_settings(&snapshot.window_tracking))
+                .cloned();
+            self.window_tracking_target_select.update(cx, |select, cx| {
+                select.set_items(SearchableVec::new(options), window, cx);
+                if let Some(selected) = selected {
+                    select.set_selected_value(&selected, window, cx);
+                }
+            });
+        }
+        self.window_tracking_anchor_select.update(cx, |select, cx| {
+            select.set_items(
+                SearchableVec::new(window_tracking_anchor_options(snapshot.resolved_language)),
+                window,
+                cx,
+            );
+            select.set_selected_value(
+                &window_tracking_anchor_display_name(
+                    snapshot.window_tracking.anchor,
+                    snapshot.resolved_language,
+                ),
+                window,
+                cx,
+            )
+        });
         self.syncing_component_inputs = false;
     }
 
@@ -257,6 +289,26 @@ impl SettingsView {
                 cx,
             )
         });
+        let window_tracking_target_select = cx.new(|cx| {
+            SelectState::new(
+                SearchableVec::new(window_tracking_target_options(
+                    &[],
+                    &SettingsWindowTracking::default(),
+                    seed.language,
+                )),
+                Some(IndexPath::new(0)),
+                window,
+                cx,
+            )
+        });
+        let window_tracking_anchor_select = cx.new(|cx| {
+            SelectState::new(
+                SearchableVec::new(window_tracking_anchor_options(seed.language)),
+                Some(IndexPath::new(5)),
+                window,
+                cx,
+            )
+        });
         cx.subscribe(
             &language_select,
             |view, _, event: &SelectEvent<SearchableVec<&'static str>>, cx| {
@@ -342,6 +394,47 @@ impl SettingsView {
             )
             .detach();
         }
+        cx.subscribe(
+            &window_tracking_target_select,
+            |view, _, event: &SelectEvent<SearchableVec<TrackedWindowChoice>>, cx| {
+                if view.syncing_component_inputs {
+                    return;
+                }
+                if let SelectEvent::Confirm(Some(choice)) = event
+                    && let Some(snapshot) = view.snapshot.as_ref()
+                {
+                    let mut settings = snapshot.window_tracking.clone();
+                    settings.target_window_id = choice.window_id;
+                    settings.target_owner_name = choice.owner_name.clone();
+                    settings.target_window_title = choice.title.clone();
+                    settings.offset_x = 0;
+                    settings.offset_y = 0;
+                    view.set_window_tracking(settings, cx);
+                }
+            },
+        )
+        .detach();
+        cx.subscribe(
+            &window_tracking_anchor_select,
+            |view, _, event: &SelectEvent<SearchableVec<&'static str>>, cx| {
+                if view.syncing_component_inputs {
+                    return;
+                }
+                let display_language = view.display_language();
+                if let SelectEvent::Confirm(Some(name)) = event
+                    && let Some(anchor) =
+                        window_tracking_anchor_from_display_name(name, display_language)
+                    && let Some(snapshot) = view.snapshot.as_ref()
+                {
+                    let mut settings = snapshot.window_tracking.clone();
+                    settings.anchor = anchor;
+                    settings.offset_x = 0;
+                    settings.offset_y = 0;
+                    view.set_window_tracking(settings, cx);
+                }
+            },
+        )
+        .detach();
         Self {
             #[cfg(target_os = "windows")]
             window_background_color,
@@ -408,6 +501,9 @@ impl SettingsView {
             random_behavior_mode_select,
             gamepad_connected_model_select,
             gamepad_disconnected_model_select,
+            trackable_windows: Vec::new(),
+            window_tracking_target_select,
+            window_tracking_anchor_select,
             request_quit,
             request_update,
             overlay_focus: cx.focus_handle().tab_index(10).tab_stop(true),

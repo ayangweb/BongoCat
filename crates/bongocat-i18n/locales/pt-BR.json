@@ -419,6 +419,35 @@
       },
       "maximum_fps": {
         "label": "FPS máximo"
+      },
+      "window_tracking": {
+        "title": "Rastreamento de janela",
+        "enabled": {
+          "label": "Seguir uma janela específica",
+          "description": "Anexa o gato a uma janela para que ele se mova, redimensione e se oculte junto com ela."
+        },
+        "target": {
+          "label": "Janela de destino",
+          "none": "Nenhuma",
+          "refresh": "Atualizar lista de janelas"
+        },
+        "anchor": {
+          "label": "Posição de ancoragem",
+          "options": {
+            "top_left": "Superior esquerdo",
+            "top_center": "Superior central",
+            "top_right": "Superior direito",
+            "bottom_left": "Inferior esquerdo",
+            "bottom_center": "Inferior central",
+            "bottom_right": "Inferior direito"
+          }
+        },
+        "scale_with_window": {
+          "label": "Redimensionar com a janela de destino"
+        },
+        "hide_when_unavailable": {
+          "label": "Ocultar quando a janela de destino for minimizada ou fechada"
+        }
       }
     },
     "models": {

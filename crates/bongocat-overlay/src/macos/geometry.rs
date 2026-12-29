@@ -49,13 +49,31 @@ pub(crate) fn appkit_pointer_position(
     pointer: CursorPosition,
     mtm: MainThreadMarker,
 ) -> Option<CursorPosition> {
-    let primary_height = NSScreen::screens(mtm).iter().find_map(|screen| {
-        let frame = screen.frame();
-        (frame.origin.x == 0.0 && frame.origin.y == 0.0).then_some(frame.size.height)
-    })?;
+    let primary_height = primary_screen_height(mtm)?;
     Some(CursorPosition {
         x: pointer.x,
         y: primary_height - pointer.y,
+    })
+}
+
+/// Height of the primary display in AppKit/CoreGraphics logical points.
+pub(crate) fn primary_screen_height(mtm: MainThreadMarker) -> Option<f64> {
+    NSScreen::screens(mtm).iter().find_map(|screen| {
+        let frame = screen.frame();
+        (frame.origin.x == 0.0 && frame.origin.y == 0.0).then_some(frame.size.height)
+    })
+}
+
+/// Mirror an overlay box between AppKit bottom-left coordinates and
+/// CoreGraphics top-left coordinates using the primary display's height.
+pub(crate) fn flip_vertical_bounds(
+    bounds: OverlayWindowBounds,
+    primary_height: f64,
+) -> Result<OverlayWindowBounds, OverlayError> {
+    let flipped_y = rounded_i32(primary_height - f64::from(bounds.y) - f64::from(bounds.height))?;
+    Ok(OverlayWindowBounds {
+        y: flipped_y,
+        ..bounds
     })
 }
 

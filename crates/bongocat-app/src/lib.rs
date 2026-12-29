@@ -44,7 +44,8 @@ pub use app_log::{
 pub use application::Application;
 pub(crate) use config_projection::{
     random_behavior_mode_from_runtime, random_behavior_mode_to_runtime_settings,
-    settings_logging_from_config,
+    runtime_window_tracking_from_settings, settings_logging_from_config,
+    settings_window_tracking_from_runtime,
 };
 pub use settings::{
     ApplicationSettingsService, DockIconCapability, SettingsServiceJoinError, StatusIconCapability,

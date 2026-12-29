@@ -419,6 +419,35 @@
       },
       "maximum_fps": {
         "label": "FPS maximum"
+      },
+      "window_tracking": {
+        "title": "Suivi de fenêtre",
+        "enabled": {
+          "label": "Suivre une fenêtre spécifique",
+          "description": "Attache le chat à une fenêtre afin qu'il se déplace, se redimensionne et se masque avec elle."
+        },
+        "target": {
+          "label": "Fenêtre cible",
+          "none": "Aucune",
+          "refresh": "Actualiser la liste des fenêtres"
+        },
+        "anchor": {
+          "label": "Position d'ancrage",
+          "options": {
+            "top_left": "Haut gauche",
+            "top_center": "Haut centre",
+            "top_right": "Haut droite",
+            "bottom_left": "Bas gauche",
+            "bottom_center": "Bas centre",
+            "bottom_right": "Bas droite"
+          }
+        },
+        "scale_with_window": {
+          "label": "Redimensionner avec la fenêtre cible"
+        },
+        "hide_when_unavailable": {
+          "label": "Masquer lorsque la fenêtre cible est réduite ou fermée"
+        }
       }
     },
     "models": {

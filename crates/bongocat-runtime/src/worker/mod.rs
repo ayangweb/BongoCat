@@ -241,6 +241,23 @@ pub(crate) fn run_worker(receiver: Receiver<CommandEnvelope>, bootstrap: Runtime
                             });
                         }
                     }
+                    WorkerCommand::Product(RuntimeCommand::SetWindowTrackingSettings(settings)) => {
+                        if !settings.is_valid() {
+                            publish(&snapshot, |current| {
+                                current.last_command_failure = Some(RuntimeCommandFailure {
+                                    sequence,
+                                    code: RuntimeRenderErrorCode::OverlaySettingsInvalid,
+                                });
+                                current.last_command_sequence = Some(sequence);
+                            });
+                        } else {
+                            publish(&snapshot, |current| {
+                                current.window_tracking_settings = settings;
+                                current.last_command_failure = None;
+                                current.last_command_sequence = Some(sequence);
+                            });
+                        }
+                    }
                     WorkerCommand::Product(RuntimeCommand::SetMaximumFps(value)) => {
                         if !maximum_fps_is_valid(value) {
                             publish(&snapshot, |current| {

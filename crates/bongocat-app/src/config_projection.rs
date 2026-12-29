@@ -5,14 +5,20 @@
 //! added on one side and forgotten on the other is a compile error here rather
 //! than a setting that quietly stops doing anything.
 
-use bongocat_config::{ConfigError, LoggingConfig, LoggingLevel, NativeConfig, RandomBehaviorMode};
+use bongocat_config::{
+    ConfigError, LoggingConfig, LoggingLevel, NativeConfig, RandomBehaviorMode,
+    WindowTrackingAnchor as ConfigWindowTrackingAnchor, WindowTrackingConfig,
+};
 use bongocat_input::GamepadAxisSettings;
 use bongocat_log::{LogLevel as RuntimeLogLevel, LogSettings as RuntimeLogSettings};
 use bongocat_runtime::{
     CursorSettings, ModelSettings, OverlaySettings,
     RandomBehaviorMode as RuntimeRandomBehaviorMode, RandomBehaviorSettings,
+    WindowTrackingAnchor as RuntimeWindowTrackingAnchor, WindowTrackingSettings,
 };
-use bongocat_ui_protocol::SettingsRandomBehaviorMode;
+use bongocat_ui_protocol::{
+    SettingsRandomBehaviorMode, SettingsWindowTracking, SettingsWindowTrackingAnchor,
+};
 
 pub(crate) const fn runtime_log_level(level: LoggingLevel) -> RuntimeLogLevel {
     match level {
@@ -76,6 +82,132 @@ pub(crate) fn overlay_settings_from_config(config: &NativeConfig) -> OverlaySett
         hide_on_idle: config.overlay.hide_on_idle,
         hide_on_idle_delay_seconds: config.overlay.hide_on_idle_delay_seconds,
         keep_inside_screen: config.overlay.keep_inside_screen,
+    }
+}
+
+pub(crate) const fn window_tracking_anchor_to_runtime(
+    anchor: ConfigWindowTrackingAnchor,
+) -> RuntimeWindowTrackingAnchor {
+    match anchor {
+        ConfigWindowTrackingAnchor::TopLeft => RuntimeWindowTrackingAnchor::TopLeft,
+        ConfigWindowTrackingAnchor::TopCenter => RuntimeWindowTrackingAnchor::TopCenter,
+        ConfigWindowTrackingAnchor::TopRight => RuntimeWindowTrackingAnchor::TopRight,
+        ConfigWindowTrackingAnchor::BottomLeft => RuntimeWindowTrackingAnchor::BottomLeft,
+        ConfigWindowTrackingAnchor::BottomCenter => RuntimeWindowTrackingAnchor::BottomCenter,
+        ConfigWindowTrackingAnchor::BottomRight => RuntimeWindowTrackingAnchor::BottomRight,
+    }
+}
+
+pub(crate) const fn window_tracking_anchor_to_config(
+    anchor: RuntimeWindowTrackingAnchor,
+) -> ConfigWindowTrackingAnchor {
+    match anchor {
+        RuntimeWindowTrackingAnchor::TopLeft => ConfigWindowTrackingAnchor::TopLeft,
+        RuntimeWindowTrackingAnchor::TopCenter => ConfigWindowTrackingAnchor::TopCenter,
+        RuntimeWindowTrackingAnchor::TopRight => ConfigWindowTrackingAnchor::TopRight,
+        RuntimeWindowTrackingAnchor::BottomLeft => ConfigWindowTrackingAnchor::BottomLeft,
+        RuntimeWindowTrackingAnchor::BottomCenter => ConfigWindowTrackingAnchor::BottomCenter,
+        RuntimeWindowTrackingAnchor::BottomRight => ConfigWindowTrackingAnchor::BottomRight,
+    }
+}
+
+pub(crate) const fn window_tracking_anchor_from_runtime(
+    anchor: RuntimeWindowTrackingAnchor,
+) -> SettingsWindowTrackingAnchor {
+    match anchor {
+        RuntimeWindowTrackingAnchor::TopLeft => SettingsWindowTrackingAnchor::TopLeft,
+        RuntimeWindowTrackingAnchor::TopCenter => SettingsWindowTrackingAnchor::TopCenter,
+        RuntimeWindowTrackingAnchor::TopRight => SettingsWindowTrackingAnchor::TopRight,
+        RuntimeWindowTrackingAnchor::BottomLeft => SettingsWindowTrackingAnchor::BottomLeft,
+        RuntimeWindowTrackingAnchor::BottomCenter => SettingsWindowTrackingAnchor::BottomCenter,
+        RuntimeWindowTrackingAnchor::BottomRight => SettingsWindowTrackingAnchor::BottomRight,
+    }
+}
+
+pub(crate) const fn window_tracking_anchor_to_runtime_settings(
+    anchor: SettingsWindowTrackingAnchor,
+) -> RuntimeWindowTrackingAnchor {
+    match anchor {
+        SettingsWindowTrackingAnchor::TopLeft => RuntimeWindowTrackingAnchor::TopLeft,
+        SettingsWindowTrackingAnchor::TopCenter => RuntimeWindowTrackingAnchor::TopCenter,
+        SettingsWindowTrackingAnchor::TopRight => RuntimeWindowTrackingAnchor::TopRight,
+        SettingsWindowTrackingAnchor::BottomLeft => RuntimeWindowTrackingAnchor::BottomLeft,
+        SettingsWindowTrackingAnchor::BottomCenter => RuntimeWindowTrackingAnchor::BottomCenter,
+        SettingsWindowTrackingAnchor::BottomRight => RuntimeWindowTrackingAnchor::BottomRight,
+    }
+}
+
+pub(crate) fn window_tracking_settings_from_config(
+    config: &NativeConfig,
+) -> WindowTrackingSettings {
+    let tracking = &config.overlay.window_tracking;
+    WindowTrackingSettings {
+        enabled: tracking.enabled,
+        target_window_id: None,
+        target_owner_name: tracking.target_owner_name.clone(),
+        target_window_title: tracking.target_window_title.clone(),
+        anchor: window_tracking_anchor_to_runtime(tracking.anchor),
+        offset_x: tracking.offset_x,
+        offset_y: tracking.offset_y,
+        scale_with_window: tracking.scale_with_window,
+        hide_when_target_unavailable: tracking.hide_when_target_unavailable,
+    }
+}
+
+pub(crate) fn window_tracking_config_from_runtime(
+    settings: &WindowTrackingSettings,
+) -> WindowTrackingConfig {
+    WindowTrackingConfig {
+        enabled: settings.enabled,
+        target_owner_name: settings
+            .target_owner_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(ToOwned::to_owned),
+        target_window_title: settings
+            .target_window_title
+            .as_deref()
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+            .map(ToOwned::to_owned),
+        anchor: window_tracking_anchor_to_config(settings.anchor),
+        offset_x: settings.offset_x,
+        offset_y: settings.offset_y,
+        scale_with_window: settings.scale_with_window,
+        hide_when_target_unavailable: settings.hide_when_target_unavailable,
+    }
+}
+
+pub(crate) fn settings_window_tracking_from_runtime(
+    settings: &WindowTrackingSettings,
+) -> SettingsWindowTracking {
+    SettingsWindowTracking {
+        enabled: settings.enabled,
+        target_window_id: settings.target_window_id,
+        target_owner_name: settings.target_owner_name.clone(),
+        target_window_title: settings.target_window_title.clone(),
+        anchor: window_tracking_anchor_from_runtime(settings.anchor),
+        offset_x: settings.offset_x,
+        offset_y: settings.offset_y,
+        scale_with_window: settings.scale_with_window,
+        hide_when_target_unavailable: settings.hide_when_target_unavailable,
+    }
+}
+
+pub(crate) fn runtime_window_tracking_from_settings(
+    settings: SettingsWindowTracking,
+) -> WindowTrackingSettings {
+    WindowTrackingSettings {
+        enabled: settings.enabled,
+        target_window_id: settings.target_window_id,
+        target_owner_name: settings.target_owner_name,
+        target_window_title: settings.target_window_title,
+        anchor: window_tracking_anchor_to_runtime_settings(settings.anchor),
+        offset_x: settings.offset_x,
+        offset_y: settings.offset_y,
+        scale_with_window: settings.scale_with_window,
+        hide_when_target_unavailable: settings.hide_when_target_unavailable,
     }
 }
 

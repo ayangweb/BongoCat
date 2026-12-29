@@ -50,7 +50,8 @@ use bongocat_app::{
 use bongocat_live2d::CoreLogHandle;
 use bongocat_overlay::{
     OverlayContextMenuRequest, OverlayInteractionSinks, OverlayResizeOutcome,
-    OverlaySessionOptions, OverlayWindowBounds, ProductOverlaySession,
+    OverlaySessionOptions, OverlayTrackingOffsetOutcome, OverlayWindowBounds,
+    ProductOverlaySession,
 };
 use bongocat_platform::GlobalShortcutService;
 #[cfg(target_os = "windows")]
@@ -120,8 +121,9 @@ use product_windows::{
 };
 use product_windows::{
     ensure_settings_window, handle_shortcut_toggle_settings, open_update_window_and_check,
-    product_overlay_state, publish_overlay_scale, published_update_phase, request_update_check,
-    show_update_window, update_settings_window, update_window_is_open,
+    product_overlay_state, publish_overlay_scale, publish_window_tracking_offset,
+    published_update_phase, request_update_check, show_update_window, update_settings_window,
+    update_window_is_open,
 };
 #[cfg(target_os = "windows")]
 use smoke_status::write_smoke_marker;
@@ -463,6 +465,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // queue only has to hold the latest one: a drag is a single gesture, and a
     // second drag cannot start before the first has been released.
     let (resize_sender, resize_receiver) = std::sync::mpsc::sync_channel::<OverlayResizeOutcome>(1);
+    let (tracking_offset_sender, tracking_offset_receiver) =
+        std::sync::mpsc::sync_channel::<OverlayTrackingOffsetOutcome>(1);
     let (status_icon_sender, status_icon_receiver) = std::sync::mpsc::sync_channel(4);
     let status_icon = Arc::new(ProductStatusIcon {
         sender: status_icon_sender,
@@ -551,6 +555,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             OverlayInteractionSinks {
                 context_menu_sender: Some(context_menu_sender),
                 resize_sender: Some(resize_sender),
+                tracking_offset_sender: Some(tracking_offset_sender),
                 hud_consumer: plugin_overlay_handles
                     .as_ref()
                     .map(|handles| handles.hud_consumer.clone()),
@@ -1102,7 +1107,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     SystemMenuAction::ToggleOverlayVisibility
                     | SystemMenuAction::ToggleClickThrough
                     | SystemMenuAction::ToggleAlwaysOnTop
-                    | SystemMenuAction::ToggleHideOnPointerHover => {
+                    | SystemMenuAction::ToggleHideOnPointerHover
+                    | SystemMenuAction::SelectTrackedWindow(_)
+                    | SystemMenuAction::ToggleWindowTrackingScaleWithWindow
+                    | SystemMenuAction::ToggleWindowTrackingHideWhenUnavailable => {
                         let client = cx.update(|cx| {
                             cx.try_global::<ProductCoordinator>()
                                 .and_then(|coordinator| coordinator.settings_service.as_ref())
@@ -1238,6 +1246,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 let context_menu_requested = context_menu_receiver.try_recv().is_ok();
                 let resize_outcome = resize_receiver.try_recv().ok();
+                let tracking_offset_outcome = tracking_offset_receiver.try_recv().ok();
                 #[cfg(target_os = "macos")]
                 let (keep_running, next_retry_delay) = cx.update(|cx| {
                     if !cx.has_global::<ProductCoordinator>() {
@@ -1255,7 +1264,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             .expect("product overlay owner is present")
                             .tick();
                         if context_menu_requested
-                            && let Some(menu) = coordinator.system_menu.as_ref()
+                            && let Some(menu) = coordinator.system_menu.as_mut()
                             && let Some(overlay) = coordinator.overlay.as_ref()
                             && let Err(error) = menu.show_context_menu_for_window(overlay)
                         {
@@ -1403,8 +1412,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     handle_shortcut_toggle_settings(cx);
                     if context_menu_requested
-                        && let Some(coordinator) = cx.try_global::<ProductCoordinator>()
-                        && let Some(menu) = coordinator.system_menu.as_ref()
+                        && let Some(coordinator) = cx.try_global_mut::<ProductCoordinator>()
+                        && let Some(menu) = coordinator.system_menu.as_mut()
                     {
                         let result = coordinator
                             .overlay
@@ -1503,6 +1512,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // the stored configuration to the same number.
                 if let Some(outcome) = resize_outcome {
                     publish_overlay_scale(&frame_settings_client, outcome.scale_percent).await;
+                }
+                if let Some(outcome) = tracking_offset_outcome {
+                    publish_window_tracking_offset(
+                        &frame_settings_client,
+                        outcome.offset_x,
+                        outcome.offset_y,
+                    )
+                    .await;
                 }
                 // Gamepad connectivity is a product behaviour the settings
                 // service owns, so the frame source only reports the transition.

@@ -12,6 +12,7 @@ use crate::app_log::{
 use crate::config_projection::{
     cursor_settings_from_config, gamepad_axis_settings_from_config, model_settings_from_config,
     overlay_settings_from_config, random_behavior_settings_from_config, runtime_log_settings,
+    window_tracking_settings_from_config,
 };
 use crate::model_identity::model_origin_from_config;
 use crate::shortcut_config::active_shortcuts;
@@ -298,6 +299,14 @@ impl Application {
         let sequence = client
             .send(RuntimeCommand::SetOverlaySettings(
                 overlay_settings_from_config(&config),
+            ))
+            .map_err(ApplicationError::RuntimeCommand)?;
+        client
+            .wait_for_command(sequence, RUNTIME_TIMEOUT)
+            .ok_or(ApplicationError::RuntimeDidNotPublish)?;
+        let sequence = client
+            .send(RuntimeCommand::SetWindowTrackingSettings(
+                window_tracking_settings_from_config(&config),
             ))
             .map_err(ApplicationError::RuntimeCommand)?;
         client

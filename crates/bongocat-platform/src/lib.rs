@@ -71,6 +71,11 @@ pub use startup_permission::{
 mod native_window;
 pub use native_window::NativeWindowError;
 
+mod window_tracking;
+pub use window_tracking::{
+    TrackedWindowBounds, TrackedWindowInfo, list_trackable_windows, query_tracked_window,
+};
+
 #[cfg(target_os = "macos")]
 mod gilrs_gamepad;
 #[cfg(target_os = "macos")]

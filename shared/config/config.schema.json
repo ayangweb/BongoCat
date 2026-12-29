@@ -494,6 +494,19 @@
         "window_mode": {
           "default": false,
           "type": "boolean"
+        },
+        "window_tracking": {
+          "$ref": "#/$defs/WindowTrackingConfig",
+          "default": {
+            "anchor": "bottom_right",
+            "enabled": false,
+            "hide_when_target_unavailable": true,
+            "offset_x": 0,
+            "offset_y": 0,
+            "scale_with_window": true,
+            "target_owner_name": null,
+            "target_window_title": null
+          }
         }
       },
       "required": [
@@ -632,6 +645,67 @@
         "check_automatically",
         "check_interval_hours"
       ],
+      "type": "object"
+    },
+    "WindowTrackingAnchor": {
+      "enum": [
+        "top_left",
+        "top_center",
+        "top_right",
+        "bottom_left",
+        "bottom_center",
+        "bottom_right"
+      ],
+      "type": "string"
+    },
+    "WindowTrackingConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "anchor": {
+          "$ref": "#/$defs/WindowTrackingAnchor",
+          "default": "bottom_right"
+        },
+        "enabled": {
+          "default": false,
+          "type": "boolean"
+        },
+        "hide_when_target_unavailable": {
+          "default": true,
+          "type": "boolean"
+        },
+        "offset_x": {
+          "default": 0,
+          "format": "int32",
+          "maximum": 4000,
+          "minimum": -4000,
+          "type": "integer"
+        },
+        "offset_y": {
+          "default": 0,
+          "format": "int32",
+          "maximum": 4000,
+          "minimum": -4000,
+          "type": "integer"
+        },
+        "scale_with_window": {
+          "default": true,
+          "type": "boolean"
+        },
+        "target_owner_name": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target_window_title": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     }
   },

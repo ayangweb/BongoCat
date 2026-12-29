@@ -19,7 +19,8 @@ use crate::{
     Application, ApplicationError, ApplicationLogCode, ApplicationLogDiagnostics,
     ApplicationLogEvent, ApplicationMainThreadSignals, BUILD_ENVIRONMENT, CoreLogDiagnostics,
     PRODUCT_VERSION, random_behavior_mode_from_runtime, random_behavior_mode_to_runtime_settings,
-    settings_logging_from_config,
+    runtime_window_tracking_from_settings, settings_logging_from_config,
+    settings_window_tracking_from_runtime,
 };
 use bongocat_config::{
     BuildEnvironment, ConfigError, ConfigWriteFailureReason, GamepadAutoSwitchConfig,
@@ -56,7 +57,7 @@ use bongocat_ui_protocol::{
     SettingsRuntimeErrorCode, SettingsServiceEndpoint, SettingsShortcutBinding, SettingsShortcuts,
     SettingsSnapshot, SettingsStartupItemError, SettingsStartupItemState,
     SettingsStartupItemStatus, SettingsStartupItemUnsupportedReason, SettingsTheme,
-    SettingsWindowPlacement, SettingsWindowState,
+    SettingsTrackableWindow, SettingsWindowPlacement, SettingsWindowState,
 };
 use bongocat_update::UpdateDiagnostics;
 use std::{

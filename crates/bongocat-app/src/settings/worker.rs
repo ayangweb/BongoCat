@@ -146,6 +146,33 @@ pub(super) fn run_service(
                     .input
                     .pressed_modifiers));
             }
+            SettingsCommand::ListTrackableWindows { reply } => {
+                let windows = bongocat_platform::list_trackable_windows()
+                    .into_iter()
+                    .map(|window| SettingsTrackableWindow {
+                        window_id: window.window_id,
+                        owner_name: window.owner_name,
+                        title: window.title,
+                    })
+                    .collect();
+                let _ = reply.respond(Ok(windows));
+            }
+            SettingsCommand::SetWindowTracking {
+                expected_config_revision,
+                settings,
+                reply,
+            } => {
+                let runtime_settings = runtime_window_tracking_from_settings(settings);
+                let result = check_revision(&application, expected_config_revision)
+                    .and_then(|()| {
+                        application
+                            .set_window_tracking_settings(runtime_settings)
+                            .map(|_| ())
+                            .map_err(map_application_error)
+                    })
+                    .map(|_| snapshot(&application, &mut clock, false, startup_item.state()));
+                let _ = reply.respond(result);
+            }
             SettingsCommand::SetOverlayVisible {
                 expected_config_revision,
                 visible,

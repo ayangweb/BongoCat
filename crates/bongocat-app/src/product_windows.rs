@@ -34,6 +34,31 @@ pub(crate) async fn publish_overlay_scale(client: &SettingsClient, scale_percent
     let _ = client.set_overlay_settings(config_revision, settings).await;
 }
 
+/// Persist a relative window-tracking offset after the user drags the overlay
+/// while it is attached to a tracked window.
+pub(crate) async fn publish_window_tracking_offset(
+    client: &SettingsClient,
+    offset_x: i32,
+    offset_y: i32,
+) {
+    let Ok(snapshot) = client.read_snapshot().await else {
+        return;
+    };
+    let Some(config_revision) = snapshot.config_revision else {
+        return;
+    };
+    if !snapshot.window_tracking.enabled
+        || (snapshot.window_tracking.offset_x == offset_x
+            && snapshot.window_tracking.offset_y == offset_y)
+    {
+        return;
+    }
+    let mut settings = snapshot.window_tracking;
+    settings.offset_x = offset_x;
+    settings.offset_y = offset_y;
+    let _ = client.set_window_tracking(config_revision, settings).await;
+}
+
 /// Run one update against the settings view, retrying while GPUI cannot hand the
 /// window over.
 ///

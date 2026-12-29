@@ -22,7 +22,17 @@
     "hide_on_idle": false,
     "hide_on_idle_delay_seconds": 10,
     "keep_inside_screen": true,
-    "maximum_fps": 60
+    "maximum_fps": 60,
+    "window_tracking": {
+      "enabled": false,
+      "target_owner_name": null,
+      "target_window_title": null,
+      "anchor": "bottom_right",
+      "offset_x": 0,
+      "offset_y": 0,
+      "scale_with_window": true,
+      "hide_when_target_unavailable": true
+    }
   },
   "input": {
     "gamepad": {

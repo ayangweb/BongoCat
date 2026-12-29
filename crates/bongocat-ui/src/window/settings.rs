@@ -554,6 +554,51 @@ impl SettingsView {
         );
     }
 
+    pub(super) fn set_window_tracking(
+        &mut self,
+        settings: SettingsWindowTracking,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(expected_config_revision) = self
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.config_revision)
+        else {
+            return;
+        };
+        if self
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.window_tracking == settings)
+        {
+            return;
+        }
+        self.start_request(
+            PendingOperation::WindowTracking,
+            Some(SettingValue::WindowTracking {
+                expected_config_revision,
+                settings,
+            }),
+            cx,
+        );
+    }
+
+    pub(super) fn refresh_trackable_windows(&mut self, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            let Ok(windows) = client.list_trackable_windows().await else {
+                return;
+            };
+            let _ = this.update(cx, |view, cx| {
+                if view.trackable_windows != windows {
+                    view.trackable_windows = windows;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn set_overlay_scale_value(&mut self, raw: f64, cx: &mut Context<Self>) {
         if self.model_import.is_running() {
             return;

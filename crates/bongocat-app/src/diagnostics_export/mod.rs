@@ -477,6 +477,7 @@ mod tests {
             check_for_updates_interval_hours: 24,
             overlay_visible: true,
             overlay: SettingsOverlay::default(),
+            window_tracking: bongocat_ui_protocol::SettingsWindowTracking::default(),
             motion_audio_enabled: true,
             command_shortcuts_enabled: true,
             behavior_shortcuts_enabled: true,

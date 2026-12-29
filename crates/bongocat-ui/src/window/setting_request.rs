@@ -217,6 +217,14 @@ impl SettingsView {
                         .set_overlay_settings(expected_config_revision, settings)
                         .await
                 }
+                Some(SettingValue::WindowTracking {
+                    expected_config_revision,
+                    settings,
+                }) => {
+                    client
+                        .set_window_tracking(expected_config_revision, settings)
+                        .await
+                }
                 Some(SettingValue::MotionAudioEnabled {
                     expected_config_revision,
                     enabled,

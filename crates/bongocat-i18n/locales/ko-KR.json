@@ -419,6 +419,35 @@
       },
       "maximum_fps": {
         "label": "최대 FPS"
+      },
+      "window_tracking": {
+        "title": "창 추적",
+        "enabled": {
+          "label": "특정 창 따라다니기",
+          "description": "고양이를 특정 창에 부착해 창의 이동, 크기 조절 및 숨김에 따라 함께 움직입니다."
+        },
+        "target": {
+          "label": "대상 창",
+          "none": "없음",
+          "refresh": "창 목록 새로 고침"
+        },
+        "anchor": {
+          "label": "고정 위치",
+          "options": {
+            "top_left": "왼쪽 위",
+            "top_center": "위쪽 가운데",
+            "top_right": "오른쪽 위",
+            "bottom_left": "왼쪽 아래",
+            "bottom_center": "아래쪽 가운데",
+            "bottom_right": "오른쪽 아래"
+          }
+        },
+        "scale_with_window": {
+          "label": "대상 창 크기에 맞춰 확대/축소"
+        },
+        "hide_when_unavailable": {
+          "label": "대상 창이 최소화되거나 닫히면 숨기기"
+        }
       }
     },
     "models": {

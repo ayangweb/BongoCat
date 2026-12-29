@@ -16,12 +16,22 @@ pub struct SystemMenuPresentation {
     pub click_through: String,
     pub always_on_top: String,
     pub hide_on_pointer_hover: String,
+    pub window_tracking: String,
+    pub window_tracking_none: String,
+    pub window_tracking_scale_with_window: String,
+    pub window_tracking_hide_when_unavailable: String,
     pub check_for_updates: String,
     pub quit: String,
     pub overlay_visible: bool,
     pub click_through_enabled: bool,
     pub always_on_top_enabled: bool,
     pub hide_on_pointer_hover_enabled: bool,
+    pub window_tracking_enabled: bool,
+    pub window_tracking_target_window_id: Option<u64>,
+    pub window_tracking_target_owner_name: Option<String>,
+    pub window_tracking_target_window_title: Option<String>,
+    pub window_tracking_scale_with_window_enabled: bool,
+    pub window_tracking_hide_when_unavailable_enabled: bool,
     pub update_check_available: bool,
 }
 
@@ -39,6 +49,12 @@ pub enum SystemMenuAction {
     ToggleClickThrough,
     ToggleAlwaysOnTop,
     ToggleHideOnPointerHover,
+    /// Select a desktop window to track (`Some(window_id)` enables tracking
+    /// and attaches to that window; `None` disables tracking and clears the
+    /// target).
+    SelectTrackedWindow(Option<u64>),
+    ToggleWindowTrackingScaleWithWindow,
+    ToggleWindowTrackingHideWhenUnavailable,
     CheckForUpdates,
     Quit,
 }

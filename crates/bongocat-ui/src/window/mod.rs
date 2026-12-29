@@ -15,8 +15,9 @@ use crate::{
     SettingsMverMode, SettingsOperationId, SettingsOverlay, SettingsRandomBehavior,
     SettingsRandomBehaviorMode, SettingsRuntimeErrorCode, SettingsShortcutBinding,
     SettingsShortcuts, SettingsSnapshot, SettingsStartupItemState, SettingsStartupItemStatus,
-    SettingsStartupItemUnsupportedReason, SettingsTheme, SettingsWindowPlacement,
-    SettingsWindowState,
+    SettingsStartupItemUnsupportedReason, SettingsTheme, SettingsTrackableWindow,
+    SettingsWindowPlacement, SettingsWindowState, SettingsWindowTracking,
+    SettingsWindowTrackingAnchor,
 };
 use bongocat_config::ShortcutChord;
 use bongocat_platform::{
@@ -209,6 +210,10 @@ pub(crate) type RandomBehaviorModeSelectState = SelectState<SearchableVec<&'stat
 
 pub(crate) type GamepadModelSelectState = SelectState<SearchableVec<GamepadModelChoice>>;
 
+pub(crate) type WindowTrackingTargetSelectState = SelectState<SearchableVec<TrackedWindowChoice>>;
+
+pub(crate) type WindowTrackingAnchorSelectState = SelectState<SearchableVec<&'static str>>;
+
 /// One dropdown of a plugin's own configuration panel.
 ///
 /// Its options are the plugin's, so unlike the window's own dropdowns the list
@@ -352,6 +357,9 @@ pub struct SettingsView {
     /// come from the model catalog, so they are rebuilt on every snapshot.
     pub(crate) gamepad_connected_model_select: Entity<GamepadModelSelectState>,
     pub(crate) gamepad_disconnected_model_select: Entity<GamepadModelSelectState>,
+    pub(crate) trackable_windows: Vec<SettingsTrackableWindow>,
+    pub(crate) window_tracking_target_select: Entity<WindowTrackingTargetSelectState>,
+    pub(crate) window_tracking_anchor_select: Entity<WindowTrackingAnchorSelectState>,
     pub(crate) request_quit: Rc<dyn Fn(&mut App)>,
     /// Opens the update window and starts a check.
     pub(crate) request_update: SettingsWindowRequest,

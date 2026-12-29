@@ -390,6 +390,47 @@ impl OverlayWindow {
         Ok(())
     }
 
+    /// Match the tracked window's topmost band and place the overlay directly
+    /// above it in the z-order so any window covering the target also covers
+    /// the overlay.
+    pub(crate) fn follow_window_level(
+        &self,
+        target_window_id: u64,
+        target_level: i32,
+    ) -> Result<(), OverlayError> {
+        self.assert_owner_thread();
+        if target_window_id == 0 {
+            return Ok(());
+        }
+        let target_hwnd = HWND(target_window_id as usize as *mut core::ffi::c_void);
+        // SAFETY: `IsWindow` validates `target_hwnd`, and `self.hwnd` is live
+        // on its owner thread.
+        unsafe {
+            if !IsWindow(Some(target_hwnd)).as_bool() || !IsWindowVisible(self.hwnd).as_bool() {
+                return Ok(());
+            }
+            let target_topmost = target_level > 0;
+            let self_topmost = self.is_topmost();
+            let above_target = GetWindow(target_hwnd, GW_HWNDPREV).ok();
+            if above_target == Some(self.hwnd) && self_topmost == target_topmost {
+                return Ok(());
+            }
+            if self_topmost != target_topmost {
+                self.apply_z_order(if target_topmost {
+                    HWND_TOPMOST
+                } else {
+                    HWND_NOTOPMOST
+                })?;
+            }
+            let insert_after = match above_target {
+                Some(prev) if !prev.0.is_null() && prev != self.hwnd => prev,
+                _ if target_topmost => HWND_TOPMOST,
+                _ => HWND_TOP,
+            };
+            self.apply_z_order(insert_after)
+        }
+    }
+
     /// Whether the window is currently a member of the topmost band.
     pub(crate) fn is_topmost(&self) -> bool {
         self.assert_owner_thread();

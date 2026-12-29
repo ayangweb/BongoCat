@@ -81,6 +81,7 @@ pub fn open_settings_window(
                         view.plugin_host.refresh();
                     }
                     view.refresh(cx);
+                    view.refresh_trackable_windows(cx);
                     view
                 });
                 view.update(cx, |view, cx| {
