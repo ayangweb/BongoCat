@@ -478,7 +478,8 @@ impl ProductOverlaySession {
         let now = self.session_started.elapsed();
         let tracking_update = if !minimized {
             let current = self.overlay.window.bounds()?;
-            let base_size = default_overlay_window_dimensions(self.last_frame.snapshot.canvas);
+            let base_bounds = self.overlay.window.bounds_for_scale(100)?;
+            let base_size = (base_bounds.width, base_bounds.height);
             let screens = if runtime_snapshot.window_tracking_settings.enabled {
                 screen_bounds_all()
             } else {

@@ -342,8 +342,7 @@ mod macos {
 #[cfg(target_os = "windows")]
 mod windows {
     use super::*;
-    use std::path::Path;
-    use windows::{
+    use ::windows::{
         Win32::{
             Foundation::{CloseHandle, HWND, LPARAM, RECT},
             Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
@@ -359,6 +358,7 @@ mod windows {
         },
         core::{BOOL, PWSTR},
     };
+    use std::path::Path;
 
     pub(super) fn list_trackable_windows() -> Vec<TrackedWindowInfo> {
         let mut windows = enumerate_windows(true);
