@@ -1411,25 +1411,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         return false;
                     }
                     handle_shortcut_toggle_settings(cx);
-                    if context_menu_requested
-                        && let Some(coordinator) = cx.try_global_mut::<ProductCoordinator>()
-                        && let Some(menu) = coordinator.system_menu.as_mut()
-                    {
-                        let result = coordinator
-                            .overlay
-                            .borrow()
-                            .as_ref()
-                            .ok_or(bongocat_platform::SystemMenuError::WindowHandleUnavailable)
-                            .and_then(|overlay| menu.show_context_menu_for_window(overlay));
-                        if let Err(error) = result {
-                            frame_application_log.record(
-                                ApplicationLogEvent::new(ApplicationLogCode::ServiceFailed)
-                                    .with_context(ApplicationLogContext::Service("system_menu"))
-                                    .with_context(ApplicationLogContext::Reason(
-                                        "context_menu_failed",
-                                    )),
-                            );
-                            record_failure(&coordinator.failures, error.to_string());
+                    if context_menu_requested && cx.has_global::<ProductCoordinator>() {
+                        let coordinator = cx.global_mut::<ProductCoordinator>();
+                        if let Some(menu) = coordinator.system_menu.as_mut() {
+                            let result = coordinator
+                                .overlay
+                                .borrow()
+                                .as_ref()
+                                .ok_or(bongocat_platform::SystemMenuError::WindowHandleUnavailable)
+                                .and_then(|overlay| menu.show_context_menu_for_window(overlay));
+                            if let Err(error) = result {
+                                frame_application_log.record(
+                                    ApplicationLogEvent::new(ApplicationLogCode::ServiceFailed)
+                                        .with_context(ApplicationLogContext::Service("system_menu"))
+                                        .with_context(ApplicationLogContext::Reason(
+                                            "context_menu_failed",
+                                        )),
+                                );
+                                record_failure(&coordinator.failures, error.to_string());
+                            }
                         }
                     }
                     let (failure, failures, settings_window) = {
