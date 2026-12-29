@@ -77,6 +77,30 @@ pub(crate) fn flip_vertical_bounds(
     })
 }
 
+/// Mirror a display rectangle between AppKit bottom-left coordinates and
+/// CoreGraphics top-left coordinates using the primary display's height.
+pub(crate) fn flip_vertical_screen(
+    screen: OverlayScreenBounds,
+    primary_height: f64,
+) -> Result<OverlayScreenBounds, OverlayError> {
+    let flipped_y = rounded_i32(primary_height - f64::from(screen.y) - f64::from(screen.height))?;
+    Ok(OverlayScreenBounds {
+        y: flipped_y,
+        ..screen
+    })
+}
+
+/// Every display's full frame converted into CoreGraphics top-left coordinates.
+pub(crate) fn screen_bounds_all_top_left(
+    mtm: MainThreadMarker,
+    primary_height: f64,
+) -> Result<Vec<OverlayScreenBounds>, OverlayError> {
+    screen_bounds_all(mtm)?
+        .into_iter()
+        .map(|screen| flip_vertical_screen(screen, primary_height))
+        .collect()
+}
+
 pub(crate) fn centered_origin(mtm: MainThreadMarker, width: f64, height: f64) -> NSPoint {
     let mouse = NSEvent::mouseLocation();
     let screens = NSScreen::screens(mtm);

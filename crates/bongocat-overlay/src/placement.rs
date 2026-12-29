@@ -102,6 +102,22 @@ pub(crate) fn bounds_inside_screens(
     true
 }
 
+/// Whether `bounds` has a positive-area overlap with at least one display in
+/// `screens`.
+pub(crate) fn bounds_intersects_any_screen(
+    screens: &[OverlayScreenBounds],
+    bounds: OverlayWindowBounds,
+) -> bool {
+    let (left, top, right, bottom) = window_edges(bounds);
+    if right <= left || bottom <= top {
+        return false;
+    }
+    screens.iter().any(|screen| {
+        let (screen_left, screen_top, screen_right, screen_bottom) = screen_edges(*screen);
+        left < screen_right && right > screen_left && top < screen_bottom && bottom > screen_top
+    })
+}
+
 /// The box `bounds` should be moved to so that it lands fully on a display.
 ///
 /// The target display is the one with the largest intersection with the window,

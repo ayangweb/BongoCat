@@ -429,6 +429,7 @@ impl ProductOverlaySession {
                     self.frames_presented = self.frames_presented.saturating_add(1);
                 }
                 self.overlay = replacement;
+                self.window_tracker.clear_applied_bounds();
             } else {
                 if next_options.window_mode {
                     self.overlay.renderer.window_background_color =
@@ -478,11 +479,19 @@ impl ProductOverlaySession {
         let tracking_update = if !minimized {
             let current = self.overlay.window.bounds()?;
             let base_size = default_overlay_window_dimensions(self.last_frame.snapshot.canvas);
+            let screens = if runtime_snapshot.window_tracking_settings.enabled {
+                screen_bounds_all()
+            } else {
+                Vec::new()
+            };
             let update = self.window_tracker.observe(
                 &runtime_snapshot.window_tracking_settings,
                 current,
                 base_size,
                 self.options.scale_percent,
+                self.options.keep_inside_screen,
+                &screens,
+                self.overlay.window.is_resize_dragging(),
                 now,
                 query_tracked_window,
             );
@@ -492,6 +501,8 @@ impl ProductOverlaySession {
                 } else {
                     self.overlay.resize(desired)?;
                 }
+                let applied = self.overlay.window.bounds()?;
+                self.window_tracker.record_applied_bounds(applied);
             }
             if let Some((offset_x, offset_y)) = update.persisted_offset
                 && let Some(sender) = &self.tracking_offset_sender
@@ -627,6 +638,7 @@ impl ProductOverlaySession {
                 self.last_frame = frame.clone();
                 self.previous_snapshot = frame.snapshot;
                 self.overlay = replacement;
+                self.window_tracker.clear_applied_bounds();
                 self.frames_presented = self.frames_presented.saturating_add(1);
                 return Ok(if overlay_visible {
                     OverlayTickOutcome::Presented
