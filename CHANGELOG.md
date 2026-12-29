@@ -6,6 +6,7 @@
 
 - Prevented temporary macOS rendering errors during sleep and wake transitions from leaving the model window frozen.
 - Fixed the recorder for "Hold a modifier key to interact" extending past the edge of the settings window.
+- Fixed imported keyboard models ignoring keys whose artwork belongs to the other hand.
 
 ### 🎨 Interface
 
