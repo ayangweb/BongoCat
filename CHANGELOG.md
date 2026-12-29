@@ -7,6 +7,10 @@
 - Prevented temporary macOS rendering errors during sleep and wake transitions from leaving the model window frozen.
 - Fixed the recorder for "Hold a modifier key to interact" extending past the edge of the settings window.
 
+### 🎨 Interface
+
+- Renamed the shortcut groups and their switches to clearly describe the window, input, motion, and expression shortcuts they control.
+
 ## 2.4.1 - 2026-10-28
 
 ### 🎨 Interface

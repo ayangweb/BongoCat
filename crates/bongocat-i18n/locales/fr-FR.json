@@ -250,15 +250,15 @@
   },
   "shortcuts": {
     "scopes": {
-      "window": "Raccourcis de fenêtre",
-      "model": "Raccourcis de comportement du modèle"
+      "window": "Raccourcis de fenêtre et d’entrée",
+      "model": "Raccourcis de mouvement et d’expression"
     },
     "switches": {
       "enable_window_shortcuts": {
-        "label": "Activer les raccourcis de fenêtre"
+        "label": "Activer les raccourcis de fenêtre et d’entrée"
       },
       "enable_model_behavior_shortcuts": {
-        "label": "Activer les raccourcis de comportement du modèle"
+        "label": "Activer les raccourcis de mouvement et d’expression"
       }
     },
     "actions": {
