@@ -113,37 +113,64 @@ pub(crate) fn select_best_window_match(
         return None;
     }
 
+    // Prefer normal-sized windows over tiny helper/popover windows (for example
+    // 1x1 or 64x64 layer-0 utility windows) whenever at least one normal-sized
+    // candidate exists for this owner.
+    if matching_owner.iter().any(is_pickable_size) {
+        matching_owner.retain(is_pickable_size);
+    }
+
     if let Some(title) = target_title {
-        if let Some(position) = matching_owner
-            .iter()
-            .position(|window| window.title.eq_ignore_ascii_case(title) && window.is_visible)
-        {
-            return Some(matching_owner.swap_remove(position));
+        if let Some(window) = best_by_area(&mut matching_owner, |window| {
+            window.title.eq_ignore_ascii_case(title) && window.is_visible
+        }) {
+            return Some(window);
         }
-        if let Some(position) = matching_owner
-            .iter()
-            .position(|window| window.title.eq_ignore_ascii_case(title))
-        {
-            return Some(matching_owner.swap_remove(position));
+        if let Some(window) = best_by_area(&mut matching_owner, |window| {
+            window.title.eq_ignore_ascii_case(title)
+        }) {
+            return Some(window);
         }
         let lower_target = title.to_lowercase();
-        if let Some(position) = matching_owner.iter().position(|window| {
+        if let Some(window) = best_by_area(&mut matching_owner, |window| {
             window.is_visible && window.title.to_lowercase().contains(&lower_target)
         }) {
-            return Some(matching_owner.swap_remove(position));
+            return Some(window);
         }
-        if let Some(position) = matching_owner
-            .iter()
-            .position(|window| window.title.to_lowercase().contains(&lower_target))
-        {
-            return Some(matching_owner.swap_remove(position));
+        if let Some(window) = best_by_area(&mut matching_owner, |window| {
+            window.title.to_lowercase().contains(&lower_target)
+        }) {
+            return Some(window);
         }
     }
 
-    if let Some(position) = matching_owner.iter().position(|window| window.is_visible) {
-        return Some(matching_owner.swap_remove(position));
+    if let Some(window) = best_by_area(&mut matching_owner, |window| window.is_visible) {
+        return Some(window);
     }
-    matching_owner.into_iter().next()
+    best_by_area(&mut matching_owner, |_| true)
+}
+
+fn is_pickable_size(window: &TrackedWindowInfo) -> bool {
+    window.bounds.width >= MINIMUM_PICKABLE_WINDOW_EXTENT
+        && window.bounds.height >= MINIMUM_PICKABLE_WINDOW_EXTENT
+}
+
+fn best_by_area(
+    candidates: &mut Vec<TrackedWindowInfo>,
+    predicate: impl Fn(&TrackedWindowInfo) -> bool,
+) -> Option<TrackedWindowInfo> {
+    let best_index = candidates
+        .iter()
+        .enumerate()
+        .filter(|(_, window)| predicate(window))
+        .max_by_key(|(index, window)| {
+            (
+                u64::from(window.bounds.width) * u64::from(window.bounds.height),
+                std::cmp::Reverse(*index),
+            )
+        })
+        .map(|(index, _)| index)?;
+    Some(candidates.swap_remove(best_index))
 }
 
 #[cfg(target_os = "macos")]
@@ -638,5 +665,32 @@ mod tests {
     fn match_returns_none_when_owner_absent() {
         let candidates = vec![sample(1, "Safari", "GitHub", true)];
         assert_eq!(select_best_window_match(candidates, "Firefox", None), None);
+    }
+
+    #[test]
+    fn match_without_title_prefers_largest_visible_normal_window_over_helpers() {
+        let mut tiny = sample(1, "Cindy", "", true);
+        tiny.bounds = TrackedWindowBounds {
+            x: 0,
+            y: 0,
+            width: 32,
+            height: 32,
+        };
+        let mut popover = sample(2, "Cindy", "", true);
+        popover.bounds = TrackedWindowBounds {
+            x: 0,
+            y: 0,
+            width: 300,
+            height: 200,
+        };
+        let mut main = sample(3, "Cindy", "", true);
+        main.bounds = TrackedWindowBounds {
+            x: 27,
+            y: 447,
+            width: 1585,
+            height: 850,
+        };
+        let picked = select_best_window_match(vec![tiny, popover, main], "Cindy", None);
+        assert_eq!(picked.map(|w| w.window_id), Some(3));
     }
 }

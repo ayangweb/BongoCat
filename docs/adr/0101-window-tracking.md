@@ -54,9 +54,14 @@ Windows (ADR-0096) and macOS (`NSStatusWindowLevel`).
 - Drag detection is suppressed whenever the overlay size changes, the screen
   layout changes, the target bounds change, or either the overlay or target
   monitor DPR changes.
-- Right-button resize drags divide out the active `scale_with_window` target
-  ratio before writing `overlay.scale_percent` so the ratio is never applied
-  twice.
+- Fallback matching ignores tiny helper windows (`< 64` units) whenever a
+  normal-sized window exists for that owner, and prefers the largest visible
+  matching window so utility/popover windows cannot hijack tracking or skew
+  `reference_target_size`.
+- Manual scale changes (right-button resize drag or Settings slider) rebase
+  `reference_target_size` to the current target window so the user's chosen
+  size becomes the fresh 1:1 baseline with no stale multiplier (and the `25%`
+  floor remains reachable even after moving across displays).
 - Disabling tracking, losing/minimizing the target, or turning off
   `scale_with_window` restores the overlay to the configured `scale_percent`
   dimensions.

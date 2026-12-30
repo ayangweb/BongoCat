@@ -1251,7 +1251,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 while let Ok(outcome) = tracking_offset_receiver.try_recv() {
                     tracking_offset_outcome = Some(outcome);
                 }
-                let mut tracking_scale_ratio = None;
                 #[cfg(target_os = "macos")]
                 let (keep_running, next_retry_delay) = cx.update(|cx| {
                     if !cx.has_global::<ProductCoordinator>() {
@@ -1267,8 +1266,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             .overlay
                             .as_mut()
                             .expect("product overlay owner is present");
+                        if let Some(outcome) = resize_outcome {
+                            overlay.notify_manual_resize(outcome.scale_percent);
+                        }
                         let result = overlay.tick();
-                        tracking_scale_ratio = overlay.tracking_scale_ratio();
                         if context_menu_requested
                             && let Some(menu) = coordinator.system_menu.as_mut()
                             && let Some(overlay) = coordinator.overlay.as_ref()
@@ -1371,8 +1372,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let overlay = overlay
                         .as_mut()
                         .expect("product overlay owner is present while the frame source runs");
+                    if let Some(outcome) = resize_outcome {
+                        overlay.notify_manual_resize(outcome.scale_percent);
+                    }
                     let result = overlay.tick();
-                    tracking_scale_ratio = overlay.tracking_scale_ratio();
                     if result.is_ok()
                         && let Ok(bounds) = overlay.window_bounds()
                         && last_overlay_bounds != Some(bounds)
@@ -1516,16 +1519,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 // A right-button resize drag reports the scale it settled on
                 // after it has already resized the window, so this only brings
-                // the stored configuration to the same number. When
-                // `scale_with_window` is active, divide out the current target
-                // ratio so the stored base scale does not double-apply on the
-                // next tick.
+                // the stored configuration to the same number. The overlay has
+                // already rebased `reference_target_size` to the current target
+                // window so no stale `scale_with_window` ratio is applied.
                 if let Some(outcome) = resize_outcome {
-                    let configured_scale = bongocat_overlay::configured_scale_for_resize_outcome(
-                        outcome.scale_percent,
-                        tracking_scale_ratio,
-                    );
-                    publish_overlay_scale(&frame_settings_client, configured_scale).await;
+                    publish_overlay_scale(&frame_settings_client, outcome.scale_percent).await;
                 }
                 let now = Instant::now();
                 if let Some(outcome) = tracking_offset_outcome {

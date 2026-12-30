@@ -188,16 +188,20 @@ impl ProductOverlaySession {
         }
     }
 
-    /// Active target scaling ratio when window tracking with
-    /// `scale_with_window` is locked onto a visible target window.
-    pub fn tracking_scale_ratio(&self) -> Option<f64> {
+    /// Record a completed manual right-button resize drag so window tracking
+    /// rebases its target reference size instead of multiplying a stale ratio.
+    pub fn notify_manual_resize(&mut self, new_scale_percent: u16) {
         #[cfg(target_os = "macos")]
         {
-            self.inner.window_tracker.active_scale_ratio()
+            self.inner
+                .window_tracker
+                .notify_manual_resize(new_scale_percent);
         }
         #[cfg(target_os = "windows")]
         {
-            self.inner.window_tracker.active_scale_ratio()
+            self.inner
+                .window_tracker
+                .notify_manual_resize(new_scale_percent);
         }
     }
 
