@@ -830,7 +830,12 @@ Windows 验收覆盖 PixPin `Ctrl+Alt+A`、Win+L、PrintScreen、UAC、管理员
   以 `SWP_NOACTIVATE|SWP_NOMOVE|SWP_NOSIZE` 重新断言（ADR-0096）。普通前台窗口只需读取样式，
   topmost 前台窗口通过同步 `EnumWindows` 检查顺序，不逐帧无条件抬升，也不压过本来就在模型上方的
   菜单或提示。不移动、不缩放、不抢焦点，也不与用户已关闭的开关对抗（开关值随窗口状态
-  记录，tick 读同一份）。独占全屏（exclusive fullscreen）应用会接管显示输出，任何普通窗口都无法
+  记录，tick 读同一份）。启用窗口跟随（`overlay.window_tracking`，ADR-0101）并锁定可见目标时，
+  由跟随逻辑临时接管层级：仅在 `GW_HWNDPREV` 处于同一波段时插在其后，普通层最顶目标使用
+  `HWND_NOTOPMOST`，避免错误升入 topmost 波段；此期间暂停 ADR-0096 守卫和 `always_on_top`
+  即时应用，窗口重建后立即重放跟随层级，退出跟随后恢复 `options.always_on_top`。偏移量与缩放
+  基准均按目标窗口有效 DPI 归一化到 96-DPI 逻辑像素，避免跨混合 DPI 显示器或 DPR 变化时漂移
+  或双重缩放。独占全屏（exclusive fullscreen）应用会接管显示输出，任何普通窗口都无法
   覆盖，这是 Windows 的限制，不属于该守卫的范围。
 - Renderer：D3D11 + DXGI；桌宠使用 DirectComposition/DWM 与预乘 alpha，普通窗口使用
   不透明 HWND blt swap chain，同时支持 OBS BitBlt 与 Windows Graphics Capture。
@@ -838,11 +843,12 @@ Windows 验收覆盖 PixPin `Ctrl+Alt+A`、Win+L、PrintScreen、UAC、管理员
 - 输入：Raw Input、状态校正、可选低级 hook、gilrs/WGI 手柄。
 - 产品图标：`bongocat-app` 在构建期把 BongoCat 自有 `.ico` 编译进 Windows executable，用于窗口、
   任务栏和文件身份；它不再是托盘图标来源，托盘也不会回退到系统通用应用图标。
-- 托盘：`tray-icon 0.26.1` 拥有 `TrayIcon` 和固定 GUID，直接依赖的 `muda 0.21.2` 拥有一个由托盘和
-  overlay 右键共用的 popup 根。Windows 状态图标从 BongoCat 自有
-  `resources/icons/tray-windows.png` 解码；托盘隐藏点击恢复和 overlay 右键入口均由该唯一菜单 owner
-  管理，overlay 弹出使用自身 HWND，不借用托盘隐藏窗口。共用菜单根包含设置入口、模型窗口操作分组（显隐、
-  穿透、置顶、鼠标移入隐藏）、可用的更新入口和退出。
+- 托盘：`tray-icon 0.26.1` 拥有 `TrayIcon` 和固定 GUID，直接依赖的 `muda 0.21.2` 为托盘和
+  overlay 右键分别维护独立的 popup 根（避免跨菜单共享原生项实例，也避免托盘暴露未刷新的动态
+  窗口跟随列表）。Windows 状态图标从 BongoCat 自有 `resources/icons/tray-windows.png` 解码；
+  托盘隐藏点击恢复和 overlay 右键入口均由该唯一菜单 owner 管理，overlay 弹出使用自身 HWND，
+  不借用托盘隐藏窗口。托盘菜单包含设置入口、模型窗口操作分组（显隐、穿透、置顶、鼠标移入隐藏）、
+  可用的更新入口和退出；overlay 右键菜单额外包含打开前实时刷新的 Window tracking 动态子菜单（ADR-0101）。
 - 启动项：Windows 使用当前用户的交互式登录计划任务，显式启用时按当前权限设置运行级别；
   已提权进程注册 HighestAvailable，未提权进程注册 LeastPrivilege（ADR-0095）。macOS 由
   `auto-launch 0.6.0` 写 `~/Library/LaunchAgents/{app_name}.plist`
@@ -875,7 +881,11 @@ Windows 验收覆盖 PixPin `Ctrl+Alt+A`、Win+L、PrintScreen、UAC、管理员
   窗口，因此处于该层级的模型窗口被拖进菜单栏区域后那部分不可见（issue #1155）；25 同时仍高于程序坞
   （20），并低于 AppKit 给 `NSMenu` 弹出菜单的 `NSPopUpMenuWindowLevel`（101），所以托盘菜单与模型
   窗口右键菜单依然显示在模型窗口之上。配置的 runtime snapshot 变化和任何 overlay 重建都必须立即重放
-  当前层级，不能由其他路径覆盖。
+  当前层级，不能由其他路径覆盖。启用窗口跟随（`overlay.window_tracking`，ADR-0101）并锁定可见
+  目标时，overlay 临时匹配目标的 `NSWindowLevel` 并排在其正上方，此期间不应用 `always_on_top`
+  即时切换，窗口重建后立即重放跟随层级，退出跟随后恢复 `options.always_on_top`。未授予屏幕录制
+  权限时 `kCGWindowName` 可能为空，选择器使用 `(#<window_id>)` 区分同应用多窗口，重启回连按
+  owner 名匹配第一个可见窗口。
   `keep_inside_screen` 开启时，窗口必须完整落在所有 `NSScreen` 的 `frame`（含菜单栏与程序坞
   占用条）并集内，因此允许覆盖系统区域，负坐标保持有效；跨显示器摆放只要不越过桌面边界就不纠正。
   需要纠正时选择与窗口交叠面积最大的 screen，完全无交叠时选择中心距离最近的 screen，再收敛原点。

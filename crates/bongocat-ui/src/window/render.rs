@@ -354,6 +354,8 @@ impl Render for SettingsView {
         // behavior live with the model instead of being split across pages.
         let model_window_behavior_keywords = SettingsNavigationPage::ModelWindow
             .search_keywords(language, ["settings.overlay.behavior.title"]);
+        let window_tracking_keywords = SettingsNavigationPage::ModelWindow
+            .search_keywords(language, ["settings.overlay.window_tracking.title"]);
         let model_window_appearance_keywords = SettingsNavigationPage::ModelWindow
             .search_keywords(language, ["settings.overlay.appearance.title"]);
         let model_window_performance_keywords = SettingsNavigationPage::ModelWindow
@@ -821,7 +823,7 @@ impl Render for SettingsView {
                                 .disabled(tracking_controls_disabled),
                             ]
                         },
-                        &model_window_behavior_keywords,
+                        &window_tracking_keywords,
                     )),
                 SettingGroup::new()
                     .title(bongocat_i18n::text(

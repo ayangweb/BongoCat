@@ -136,3 +136,4 @@ pub use product_session::{
 };
 pub use report::{OverlayTickOutcome, ProductOverlayReport};
 pub use timing::{FrameTimingSummary, PreviewReport};
+pub use window_tracking::configured_scale_for_resize_outcome;

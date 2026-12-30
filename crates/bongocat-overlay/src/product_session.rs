@@ -188,6 +188,19 @@ impl ProductOverlaySession {
         }
     }
 
+    /// Active target scaling ratio when window tracking with
+    /// `scale_with_window` is locked onto a visible target window.
+    pub fn tracking_scale_ratio(&self) -> Option<f64> {
+        #[cfg(target_os = "macos")]
+        {
+            self.inner.window_tracker.active_scale_ratio()
+        }
+        #[cfg(target_os = "windows")]
+        {
+            self.inner.window_tracker.active_scale_ratio()
+        }
+    }
+
     pub fn window_bounds(&self) -> Result<OverlayWindowBounds, OverlayError> {
         #[cfg(target_os = "macos")]
         {

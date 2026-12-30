@@ -129,28 +129,9 @@ pub(crate) async fn apply_system_menu_overlay_action(
         }
         SystemMenuAction::SelectTrackedWindow(window_id) => {
             let mut settings = snapshot.window_tracking;
-            match window_id {
-                Some(id) => {
-                    let info = bongocat_platform::query_tracked_window(Some(id), None, None);
-                    settings.enabled = true;
-                    settings.target_window_id = Some(id);
-                    if let Some(info) = info {
-                        settings.target_owner_name = Some(info.owner_name);
-                        settings.target_window_title =
-                            (!info.title.trim().is_empty()).then_some(info.title);
-                    }
-                    settings.offset_x = 0;
-                    settings.offset_y = 0;
-                }
-                None => {
-                    settings.enabled = false;
-                    settings.target_window_id = None;
-                    settings.target_owner_name = None;
-                    settings.target_window_title = None;
-                    settings.offset_x = 0;
-                    settings.offset_y = 0;
-                }
-            }
+            apply_selected_tracked_window(&mut settings, window_id, |id| {
+                bongocat_platform::query_tracked_window(Some(id), None, None)
+            })?;
             client.set_window_tracking(revision, settings).await
         }
         SystemMenuAction::ToggleWindowTrackingScaleWithWindow => {
@@ -167,4 +148,56 @@ pub(crate) async fn apply_system_menu_overlay_action(
     }
     .map(|_| true)
     .map_err(|error| error.to_string())
+}
+
+pub(crate) fn apply_selected_tracked_window(
+    settings: &mut bongocat_ui_protocol::SettingsWindowTracking,
+    window_id: Option<u64>,
+    query: impl FnOnce(u64) -> Option<bongocat_platform::TrackedWindowInfo>,
+) -> Result<(), String> {
+    match window_id {
+        Some(id) => {
+            let Some(info) = query(id).filter(|info| info.window_id == id) else {
+                return Err("selected tracked window is no longer available".to_owned());
+            };
+            settings.enabled = true;
+            settings.target_window_id = Some(info.window_id);
+            settings.target_owner_name = Some(info.owner_name);
+            settings.target_window_title = (!info.title.trim().is_empty()).then_some(info.title);
+            settings.offset_x = 0;
+            settings.offset_y = 0;
+        }
+        None => {
+            settings.enabled = false;
+            settings.target_window_id = None;
+            settings.target_owner_name = None;
+            settings.target_window_title = None;
+            settings.offset_x = 0;
+            settings.offset_y = 0;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selecting_vanished_window_keeps_existing_settings_unchanged() {
+        let original = bongocat_ui_protocol::SettingsWindowTracking {
+            enabled: false,
+            target_window_id: Some(10),
+            target_owner_name: Some("OldApp".to_owned()),
+            target_window_title: Some("OldTitle".to_owned()),
+            offset_x: 12,
+            offset_y: 34,
+            ..bongocat_ui_protocol::SettingsWindowTracking::default()
+        };
+        let mut settings = original.clone();
+        let result = apply_selected_tracked_window(&mut settings, Some(99), |_| None);
+
+        assert!(result.is_err());
+        assert_eq!(settings, original);
+    }
 }

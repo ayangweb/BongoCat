@@ -404,11 +404,7 @@ impl SettingsView {
                     && let Some(snapshot) = view.snapshot.as_ref()
                 {
                     let mut settings = snapshot.window_tracking.clone();
-                    settings.target_window_id = choice.window_id;
-                    settings.target_owner_name = choice.owner_name.clone();
-                    settings.target_window_title = choice.title.clone();
-                    settings.offset_x = 0;
-                    settings.offset_y = 0;
+                    apply_tracked_window_choice(&mut settings, choice);
                     view.set_window_tracking(settings, cx);
                 }
             },
@@ -512,5 +508,45 @@ impl SettingsView {
             completed_model_cover_captures: BTreeSet::new(),
             syncing_component_inputs: false,
         }
+    }
+}
+
+pub(super) fn apply_tracked_window_choice(
+    settings: &mut SettingsWindowTracking,
+    choice: &TrackedWindowChoice,
+) {
+    if choice.window_id.is_none() && choice.owner_name.is_none() {
+        settings.enabled = false;
+    }
+    settings.target_window_id = choice.window_id;
+    settings.target_owner_name = choice.owner_name.clone();
+    settings.target_window_title = choice.title.clone();
+    settings.offset_x = 0;
+    settings.offset_y = 0;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selecting_none_in_settings_disables_window_tracking() {
+        let mut settings = SettingsWindowTracking {
+            enabled: true,
+            target_window_id: Some(42),
+            target_owner_name: Some("Safari".to_owned()),
+            target_window_title: Some("GitHub".to_owned()),
+            offset_x: 20,
+            offset_y: -15,
+            ..SettingsWindowTracking::default()
+        };
+        let none = TrackedWindowChoice::none(SettingsLanguage::English);
+        apply_tracked_window_choice(&mut settings, &none);
+
+        assert!(!settings.enabled);
+        assert_eq!(settings.target_window_id, None);
+        assert_eq!(settings.target_owner_name, None);
+        assert_eq!(settings.target_window_title, None);
+        assert_eq!((settings.offset_x, settings.offset_y), (0, 0));
     }
 }

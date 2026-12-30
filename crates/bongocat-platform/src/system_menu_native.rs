@@ -42,14 +42,18 @@ const STATUS_ICON_BYTES: &[u8] = include_bytes!("../../../resources/icons/tray-w
 
 /// The platform owner for both native menu surfaces.
 ///
-/// The tray and model-window context surfaces intentionally share one native
-/// menu tree and one set of item instances. The owner keeps the menu rooted
-/// with the tray icon while also allowing the overlay to present that same
-/// menu at its own HWND/`NSView`.
+/// Each surface owns its own native menu tree so AppKit/Win32 never share item
+/// instances across parent menus. The tray menu intentionally omits the dynamic
+/// `Window tracking` submenu because the tray click path cannot refresh it on
+/// demand before AppKit opens the menu; `Window tracking` lives on the
+/// model-window context menu, which always refreshes live windows before popup.
 pub struct SystemMenu {
     // Keep the tray icon first: the native menu handles must be released after
     // the status item stops using them.
     tray_icon: TrayIcon,
+    _tray_menu: Menu,
+    tray_model_window: Submenu,
+    tray_items: NativeMenuItems,
     menu: Menu,
     model_window: Submenu,
     window_tracking: Submenu,
@@ -90,7 +94,17 @@ enum MenuEntry {
     Quit,
 }
 
-const MENU_ENTRIES: &[MenuEntry] = &[
+const TRAY_MENU_ENTRIES: &[MenuEntry] = &[
+    MenuEntry::OpenSettings,
+    MenuEntry::Separator,
+    MenuEntry::ModelWindow,
+    MenuEntry::Separator,
+    MenuEntry::CheckForUpdates,
+    MenuEntry::Separator,
+    MenuEntry::Quit,
+];
+
+const CONTEXT_MENU_ENTRIES: &[MenuEntry] = &[
     MenuEntry::OpenSettings,
     MenuEntry::Separator,
     MenuEntry::ModelWindow,
@@ -239,6 +253,22 @@ impl SystemMenu {
         MainThreadMarker::new().ok_or(SystemMenuError::WrongThread)?;
 
         let icon = load_status_icon()?;
+        let tray_items = NativeMenuItems::new(&presentation, presentation.update_check_available);
+        let tray_model_window = Submenu::with_id(
+            MenuId::new(MODEL_WINDOW_SUBMENU_ID),
+            &presentation.model_window,
+            true,
+        );
+        append_model_window_entries(&tray_model_window, &tray_items)?;
+        let tray_menu = Menu::new();
+        append_menu_entries(
+            &tray_menu,
+            &tray_items,
+            &tray_model_window,
+            None,
+            TRAY_MENU_ENTRIES,
+        )?;
+
         let items = NativeMenuItems::new(&presentation, presentation.update_check_available);
         let model_window = Submenu::with_id(
             MenuId::new(MODEL_WINDOW_SUBMENU_ID),
@@ -255,16 +285,22 @@ impl SystemMenu {
         let window_tracking_dynamic_items =
             rebuild_window_tracking_submenu(&window_tracking, &items, &presentation, &[])?;
 
-        // One menu tree serves both the tray and the model-window context
-        // surface. The optional update row is omitted when its channel cannot
-        // produce a release.
+        // The model-window context menu refreshes live trackable windows right
+        // before opening, so the dynamic Window tracking submenu lives only on
+        // this tree rather than on the tray menu.
         let menu = Menu::new();
-        append_menu_entries(&menu, &items, &model_window, &window_tracking, MENU_ENTRIES)?;
+        append_menu_entries(
+            &menu,
+            &items,
+            &model_window,
+            Some(&window_tracking),
+            CONTEXT_MENU_ENTRIES,
+        )?;
 
         let tray_icon_id = TrayIconId::new(TRAY_ICON_ID);
         let tray_icon_builder = TrayIconBuilder::new()
             .with_id(tray_icon_id.clone())
-            .with_menu(Box::new(menu.clone()))
+            .with_menu(Box::new(tray_menu.clone()))
             .with_tooltip(&presentation.tooltip)
             .with_menu_on_left_click(cfg!(target_os = "macos"))
             .with_menu_on_right_click(true);
@@ -293,6 +329,9 @@ impl SystemMenu {
         let (sender, receiver) = mpsc::channel();
         Ok(Self {
             tray_icon,
+            _tray_menu: tray_menu,
+            tray_model_window,
+            tray_items,
             menu,
             model_window,
             window_tracking,
@@ -324,6 +363,8 @@ impl SystemMenu {
         #[cfg(target_os = "macos")]
         MainThreadMarker::new().ok_or(SystemMenuError::WrongThread)?;
 
+        self.tray_items.update(&presentation);
+        self.tray_model_window.set_text(&presentation.model_window);
         self.items.update(&presentation);
         self.model_window.set_text(&presentation.model_window);
         self.window_tracking.set_text(&presentation.window_tracking);
@@ -455,13 +496,16 @@ fn append_menu_entries(
     menu: &Menu,
     items: &NativeMenuItems,
     model_window: &Submenu,
-    window_tracking: &Submenu,
+    window_tracking: Option<&Submenu>,
     entries: &[MenuEntry],
 ) -> Result<(), SystemMenuError> {
     let mut previous_was_separator = false;
     for entry in entries {
         let entry = *entry;
         if entry == MenuEntry::CheckForUpdates && items.check_for_updates.is_none() {
+            continue;
+        }
+        if entry == MenuEntry::WindowTracking && window_tracking.is_none() {
             continue;
         }
         if entry == MenuEntry::Separator {
@@ -479,7 +523,10 @@ fn append_menu_entries(
             MenuEntry::OpenSettings => append_item(menu, &items.open_settings)?,
             MenuEntry::Separator => unreachable!("separator handled above"),
             MenuEntry::ModelWindow => append_item(menu, model_window)?,
-            MenuEntry::WindowTracking => append_item(menu, window_tracking)?,
+            MenuEntry::WindowTracking => append_item(
+                menu,
+                window_tracking.ok_or(SystemMenuError::MenuCreateFailed)?,
+            )?,
             MenuEntry::ToggleOverlay => append_item(menu, &items.toggle_overlay)?,
             MenuEntry::ToggleClickThrough => append_item(menu, &items.toggle_click_through)?,
             MenuEntry::ToggleAlwaysOnTop => append_item(menu, &items.toggle_always_on_top)?,
@@ -534,7 +581,8 @@ fn rebuild_window_tracking_submenu(
         if is_selected {
             matched_any = true;
         }
-        let label = format_tracked_window_label(&window.owner_name, &window.title);
+        let label =
+            format_tracked_window_label(&window.owner_name, &window.title, window.window_id);
         let item = CheckMenuItem::with_id(
             format!("{WINDOW_TRACKING_TARGET_PREFIX}{}", window.window_id),
             label,
@@ -593,9 +641,11 @@ fn tracked_window_matches_presentation(
     }
 }
 
-fn format_tracked_window_label(owner_name: &str, title: &str) -> String {
+fn format_tracked_window_label(owner_name: &str, title: &str, window_id: u64) -> String {
     let trimmed = title.trim();
-    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case(owner_name) {
+    if trimmed.is_empty() {
+        format!("{owner_name} (#{window_id})")
+    } else if trimmed.eq_ignore_ascii_case(owner_name) {
         owner_name.to_owned()
     } else {
         format!("{owner_name} — {trimmed}")
@@ -646,8 +696,8 @@ fn action_for_menu_id(id: &MenuId) -> Option<SystemMenuAction> {
 #[cfg(test)]
 mod tests {
     use super::{
-        MENU_ENTRIES, MODEL_WINDOW_ENTRIES, MenuEntry, SystemMenuAction, action_for_menu_id,
-        visibility_checked,
+        CONTEXT_MENU_ENTRIES, MODEL_WINDOW_ENTRIES, MenuEntry, SystemMenuAction, TRAY_MENU_ENTRIES,
+        action_for_menu_id, format_tracked_window_label, visibility_checked,
     };
     use muda::MenuId;
 
@@ -658,9 +708,12 @@ mod tests {
     }
 
     #[test]
-    fn both_menu_surfaces_use_the_same_layout() {
-        assert!(MENU_ENTRIES.contains(&MenuEntry::ModelWindow));
-        assert!(MENU_ENTRIES.contains(&MenuEntry::CheckForUpdates));
+    fn tray_omits_dynamic_window_tracking_while_context_menu_includes_it() {
+        assert!(!TRAY_MENU_ENTRIES.contains(&MenuEntry::WindowTracking));
+        assert!(CONTEXT_MENU_ENTRIES.contains(&MenuEntry::WindowTracking));
+        assert!(TRAY_MENU_ENTRIES.contains(&MenuEntry::ModelWindow));
+        assert!(CONTEXT_MENU_ENTRIES.contains(&MenuEntry::ModelWindow));
+        assert!(TRAY_MENU_ENTRIES.contains(&MenuEntry::CheckForUpdates));
 
         for entry in [
             MenuEntry::OpenSettings,
@@ -668,7 +721,8 @@ mod tests {
             MenuEntry::CheckForUpdates,
             MenuEntry::Quit,
         ] {
-            assert!(MENU_ENTRIES.contains(&entry));
+            assert!(TRAY_MENU_ENTRIES.contains(&entry));
+            assert!(CONTEXT_MENU_ENTRIES.contains(&entry));
         }
 
         for entry in [
@@ -679,6 +733,19 @@ mod tests {
         ] {
             assert!(MODEL_WINDOW_ENTRIES.contains(&entry));
         }
+    }
+
+    #[test]
+    fn empty_window_title_label_disambiguates_with_window_id() {
+        assert_eq!(
+            format_tracked_window_label("Safari", "", 42),
+            "Safari (#42)"
+        );
+        assert_eq!(
+            format_tracked_window_label("Safari", "GitHub", 42),
+            "Safari — GitHub"
+        );
+        assert_eq!(format_tracked_window_label("Finder", "Finder", 7), "Finder");
     }
 
     #[test]

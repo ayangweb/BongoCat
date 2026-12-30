@@ -430,6 +430,8 @@ impl ProductOverlaySession {
                 }
                 self.overlay = replacement;
                 self.window_tracker.clear_applied_bounds();
+                self.followed_window_level = None;
+                self.last_window_level_sync_at = None;
             } else {
                 if next_options.window_mode {
                     self.overlay.renderer.window_background_color =
@@ -450,7 +452,9 @@ impl ProductOverlaySession {
                         .bounds_for_scale(next_options.scale_percent)?;
                     self.overlay.resize(bounds)?;
                 }
-                if next_options.always_on_top != self.options.always_on_top {
+                if next_options.always_on_top != self.options.always_on_top
+                    && self.followed_window_level.is_none()
+                {
                     self.overlay.set_always_on_top(next_options.always_on_top)?;
                 }
             }
@@ -478,8 +482,23 @@ impl ProductOverlaySession {
         let now = self.session_started.elapsed();
         let tracking_update = if !minimized {
             let current = self.overlay.window.bounds()?;
-            let base_bounds = self.overlay.window.bounds_for_scale(100)?;
-            let base_size = (base_bounds.width, base_bounds.height);
+            let base_size = self
+                .overlay
+                .window
+                ._state
+                .sizing
+                .dimensions_for_scale(96, 100);
+            let configured_bounds = self
+                .overlay
+                .window
+                .bounds_for_scale(self.options.scale_percent)?;
+            let configured_size = (configured_bounds.width, configured_bounds.height);
+            let overlay_dpi = unsafe { GetDpiForWindow(self.overlay.window.hwnd) };
+            let overlay_dpi_milli = if overlay_dpi == 0 {
+                1000
+            } else {
+                (f64::from(overlay_dpi) / 96.0 * 1000.0).round() as u32
+            };
             let screens = if runtime_snapshot.window_tracking_settings.enabled {
                 screen_bounds_all()
             } else {
@@ -489,7 +508,9 @@ impl ProductOverlaySession {
                 &runtime_snapshot.window_tracking_settings,
                 current,
                 base_size,
+                configured_size,
                 self.options.scale_percent,
+                overlay_dpi_milli,
                 self.options.keep_inside_screen,
                 &screens,
                 self.overlay.window.is_resize_dragging(),
@@ -504,6 +525,10 @@ impl ProductOverlaySession {
                 }
                 let applied = self.overlay.window.bounds()?;
                 self.window_tracker.record_applied_bounds(applied);
+            } else if update.restore_configured_scale
+                && (current.width != configured_size.0 || current.height != configured_size.1)
+            {
+                self.overlay.resize(configured_bounds)?;
             }
             if let Some((offset_x, offset_y)) = update.persisted_offset
                 && let Some(sender) = &self.tracking_offset_sender
@@ -638,8 +663,17 @@ impl ProductOverlaySession {
                 }
                 self.last_frame = frame.clone();
                 self.previous_snapshot = frame.snapshot;
+                let previous_level = self.followed_window_level.take();
+                self.last_window_level_sync_at = None;
                 self.overlay = replacement;
                 self.window_tracker.clear_applied_bounds();
+                if let Some((target_id, target_level)) = previous_level {
+                    self.overlay
+                        .window
+                        .follow_window_level(target_id, target_level)?;
+                    self.followed_window_level = Some((target_id, target_level));
+                    self.last_window_level_sync_at = Some(now);
+                }
                 self.frames_presented = self.frames_presented.saturating_add(1);
                 return Ok(if overlay_visible {
                     OverlayTickOutcome::Presented

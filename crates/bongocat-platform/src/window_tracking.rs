@@ -4,7 +4,9 @@
 //! All coordinates returned by this module use a top-left-origin desktop
 //! coordinate system (logical points on macOS, physical pixels on Windows) so
 //! callers outside the platform layer never deal with OS-specific window
-//! handles or dictionary layouts.
+//! handles or dictionary layouts. Each snapshot also reports the target
+//! window's effective DPI (`96` for logical-point platforms) so callers can
+//! normalize offsets and scaling across mixed-DPI monitors and DPR changes.
 
 /// Axis-aligned rectangle of a tracked desktop window in top-left-origin
 /// desktop coordinates.
@@ -26,8 +28,24 @@ pub struct TrackedWindowInfo {
     /// Native window z-order level (`kCGWindowLayer` / `NSWindowLevel` on
     /// macOS; `1` for topmost and `0` for normal on Windows).
     pub window_level: i32,
+    /// Effective DPI of the window's coordinate space (`96` on macOS where
+    /// CoreGraphics reports logical points; `GetDpiForWindow` on Windows where
+    /// bounds are physical pixels).
+    pub dpi: u32,
     pub is_minimized: bool,
     pub is_visible: bool,
+}
+
+impl TrackedWindowInfo {
+    /// Scale factor mapping logical pixels (96 DPI) to this window's native
+    /// coordinate units (`1.0` on macOS, `dpi / 96.0` on Windows).
+    pub fn dpi_scale(&self) -> f64 {
+        if self.dpi == 0 {
+            1.0
+        } else {
+            f64::from(self.dpi) / 96.0
+        }
+    }
 }
 
 /// Minimum window width or height (in desktop units) required for a window to
@@ -268,6 +286,7 @@ mod macos {
             title,
             bounds,
             window_level: layer as i32,
+            dpi: 96,
             is_minimized: !is_onscreen,
             is_visible: is_onscreen,
         })
@@ -350,6 +369,7 @@ mod windows {
                 OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
                 QueryFullProcessImageNameW,
             },
+            UI::HiDpi::GetDpiForWindow,
             UI::WindowsAndMessaging::{
                 EnumWindows, GWL_EXSTYLE, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW,
                 GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
@@ -474,10 +494,17 @@ mod windows {
                 title,
                 bounds,
                 window_level: i32::from((ex_style & WS_EX_TOPMOST.0) != 0),
+                dpi: window_dpi(hwnd),
                 is_minimized: minimized || cloaked,
                 is_visible: visible && !minimized && !cloaked,
             })
         }
+    }
+
+    unsafe fn window_dpi(hwnd: HWND) -> u32 {
+        // SAFETY: read-only DPI query on a live HWND.
+        let dpi = unsafe { GetDpiForWindow(hwnd) };
+        if dpi != 0 { dpi } else { 96 }
     }
 
     unsafe fn window_is_cloaked(hwnd: HWND) -> bool {
@@ -579,6 +606,7 @@ mod tests {
                 height: 600,
             },
             window_level: 0,
+            dpi: 96,
             is_minimized: !visible,
             is_visible: visible,
         }

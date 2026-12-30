@@ -292,6 +292,8 @@ impl ProductOverlaySession {
                 }
                 self.overlay = replacement;
                 self.window_tracker.clear_applied_bounds();
+                self.followed_window_level = None;
+                self.last_window_level_sync_at = None;
                 let mtm = MainThreadMarker::new().ok_or_else(|| {
                     OverlayError::new("macOS overlay settings update lost the main thread")
                 })?;
@@ -329,6 +331,12 @@ impl ProductOverlaySession {
             let current_appkit = self.window_bounds()?;
             let current_top_left = flip_vertical_bounds(current_appkit, primary_height)?;
             let base_size = default_overlay_window_dimensions(self.last_frame.snapshot.canvas);
+            let configured_size = model_window_dimensions(
+                self.last_frame.snapshot.canvas,
+                self.options.scale_percent,
+            );
+            let overlay_dpi_milli =
+                (self.overlay.panel.backingScaleFactor() * 1000.0).round() as u32;
             let screens_top_left = if runtime_snapshot.window_tracking_settings.enabled {
                 screen_bounds_all_top_left(mtm, primary_height)?
             } else {
@@ -342,7 +350,9 @@ impl ProductOverlaySession {
                 &runtime_snapshot.window_tracking_settings,
                 current_top_left,
                 base_size,
+                configured_size,
                 self.options.scale_percent,
+                overlay_dpi_milli,
                 self.options.keep_inside_screen,
                 &screens_top_left,
                 is_resize_dragging,
@@ -361,6 +371,20 @@ impl ProductOverlaySession {
                 let applied_appkit = self.window_bounds()?;
                 let applied_top_left = flip_vertical_bounds(applied_appkit, primary_height)?;
                 self.window_tracker.record_applied_bounds(applied_top_left);
+            } else if update.restore_configured_scale
+                && (current_appkit.width != configured_size.0
+                    || current_appkit.height != configured_size.1)
+            {
+                let top = i64::from(current_appkit.y) + i64::from(current_appkit.height);
+                let restored_y =
+                    top.saturating_sub(i64::from(configured_size.1))
+                        .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+                self.overlay.resize(OverlayWindowBounds::new(
+                    current_appkit.x,
+                    restored_y,
+                    configured_size.0,
+                    configured_size.1,
+                ))?;
             }
             if let Some((offset_x, offset_y)) = update.persisted_offset
                 && let Some(sender) = &self.tracking_offset_sender
@@ -549,8 +573,15 @@ impl ProductOverlaySession {
                 self.last_frame = frame.clone();
                 self.previous_snapshot = frame.snapshot;
                 self.retry_backoff.record_success();
+                let previous_level = self.followed_window_level.take();
+                self.last_window_level_sync_at = None;
                 self.overlay = replacement;
                 self.window_tracker.clear_applied_bounds();
+                if let Some((target_id, target_level)) = previous_level {
+                    self.overlay.follow_window_level(target_id, target_level);
+                    self.followed_window_level = Some((target_id, target_level));
+                    self.last_window_level_sync_at = Some(now);
+                }
                 let mtm = MainThreadMarker::new().ok_or_else(|| {
                     OverlayError::new("macOS overlay model update lost the main thread")
                 })?;

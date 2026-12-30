@@ -5,7 +5,7 @@
 //! (X increases right, Y increases down). Platform sessions convert to and from
 //! their native window coordinates at the boundary.
 
-use std::time::Duration;
+use std::{collections::VecDeque, time::Duration};
 
 use bongocat_platform::{TrackedWindowBounds, TrackedWindowInfo};
 use bongocat_runtime::{
@@ -21,11 +21,30 @@ use crate::{
 /// missing (for example, while its owning application is closed).
 pub(crate) const MISSING_TARGET_RESCAN_INTERVAL: Duration = Duration::from_millis(500);
 
+/// Maximum number of emitted drag offsets remembered for matching lagged
+/// configuration echoes while still allowing external offset resets.
+const MAX_PENDING_OFFSET_ECHOES: usize = 256;
+
 /// Minimum and maximum effective scale percentage when scaling with a tracked
 /// window, matching the overlay configuration contract.
 const MIN_EFFECTIVE_SCALE_PERCENT: f64 = 25.0;
 const MAX_EFFECTIVE_SCALE_PERCENT: f64 = 400.0;
 const MIN_OVERLAY_DIMENSION: u32 = 64;
+
+/// Convert a right-button resize drag outcome (which measures the visible
+/// overlay size relative to 100%) back into the configured `scale_percent`
+/// without double-applying the active `scale_with_window` ratio.
+pub fn configured_scale_for_resize_outcome(
+    effective_scale_percent: u16,
+    target_scale_ratio: Option<f64>,
+) -> u16 {
+    let ratio = target_scale_ratio
+        .filter(|ratio| ratio.is_finite() && *ratio > 0.0)
+        .unwrap_or(1.0);
+    (f64::from(effective_scale_percent) / ratio)
+        .round()
+        .clamp(MIN_EFFECTIVE_SCALE_PERCENT, MAX_EFFECTIVE_SCALE_PERCENT) as u16
+}
 
 /// What the overlay session should apply on this tick in response to window
 /// tracking.
@@ -36,14 +55,19 @@ pub(crate) struct WindowTrackingUpdate {
     pub hidden_by_target: bool,
     /// Move and/or resize the overlay window to these top-left-origin bounds.
     pub bounds: Option<OverlayWindowBounds>,
+    /// True when tracking stopped, the target became unavailable, or
+    /// `scale_with_window` was turned off after the tracker had applied a
+    /// target-relative size, so the session restores the configured
+    /// `scale_percent` dimensions.
+    pub restore_configured_scale: bool,
     /// True while locked onto a visible tracked window.
     pub actively_tracking: bool,
     /// Target window ID and native window level while actively tracking, so the
     /// overlay matches the target window's level and sits directly above it in
     /// z-order (behind any window covering the target).
     pub target_level: Option<(u64, i32)>,
-    /// Updated `(offset_x, offset_y)` to persist when the user drags the
-    /// overlay relative to the tracked window.
+    /// Updated `(offset_x, offset_y)` in logical pixels to persist when the
+    /// user drags the overlay relative to the tracked window.
     pub persisted_offset: Option<(i32, i32)>,
 }
 
@@ -52,11 +76,23 @@ pub(crate) struct WindowTracker {
     active_settings: Option<WindowTrackingSettings>,
     bound_window_id: Option<u64>,
     last_missing_scan_at: Option<Duration>,
-    reference_target_size: Option<(u32, u32)>,
+    /// Target window baseline dimensions normalized by `target.dpi_scale()`.
+    reference_target_size: Option<(f64, f64)>,
+    /// In-flight logical pixel drag delta relative to `active_settings.offset`.
     drag_offset: (i32, i32),
+    /// Recent emitted total logical offsets so lagged echoes rebase
+    /// `drag_offset` without resetting drag state or bouncing back, while
+    /// external resets (such as re-selecting the same window) still apply.
+    pending_offsets: VecDeque<(i32, i32)>,
+    /// True while the overlay currently carries a `scale_with_window` size.
+    scaled_by_tracking: bool,
+    /// Active target scaling ratio when `scale_with_window` is enabled.
+    active_scale_ratio: Option<f64>,
     last_applied_overlay: Option<OverlayWindowBounds>,
     last_target_bounds: Option<TrackedWindowBounds>,
     last_screens: Option<Vec<OverlayScreenBounds>>,
+    last_overlay_dpi_milli: Option<u32>,
+    last_target_dpi_milli: Option<u32>,
 }
 
 impl WindowTracker {
@@ -66,9 +102,20 @@ impl WindowTracker {
         self.last_missing_scan_at = None;
         self.reference_target_size = None;
         self.drag_offset = (0, 0);
+        self.pending_offsets.clear();
+        self.scaled_by_tracking = false;
+        self.active_scale_ratio = None;
         self.last_applied_overlay = None;
         self.last_target_bounds = None;
         self.last_screens = None;
+        self.last_overlay_dpi_milli = None;
+        self.last_target_dpi_milli = None;
+    }
+
+    /// Current target size ratio when actively tracking with
+    /// `scale_with_window` enabled.
+    pub(crate) fn active_scale_ratio(&self) -> Option<f64> {
+        self.active_scale_ratio
     }
 
     /// Record the actual post-apply overlay bounds reported by the windowing
@@ -92,7 +139,9 @@ impl WindowTracker {
         settings: &WindowTrackingSettings,
         current_overlay: OverlayWindowBounds,
         base_overlay_size: (u32, u32),
+        configured_overlay_size: (u32, u32),
         configured_scale_percent: u16,
+        overlay_dpi_milli: u32,
         keep_inside_screen: bool,
         screens: &[OverlayScreenBounds],
         is_resize_dragging: bool,
@@ -106,12 +155,17 @@ impl WindowTracker {
                     .as_deref()
                     .is_none_or(|name| name.trim().is_empty()))
         {
+            let restore_configured_scale = self.scaled_by_tracking;
             self.reset();
-            return WindowTrackingUpdate::default();
+            return WindowTrackingUpdate {
+                restore_configured_scale,
+                ..WindowTrackingUpdate::default()
+            };
         }
 
+        let mut pending_restore_scale = false;
         if self.active_settings.as_ref() != Some(settings) {
-            let offset_only_echo = self.active_settings.as_ref().is_some_and(|prev| {
+            let non_offset_match = self.active_settings.as_ref().is_some_and(|prev| {
                 prev.enabled == settings.enabled
                     && prev.target_window_id == settings.target_window_id
                     && prev.target_owner_name == settings.target_owner_name
@@ -119,18 +173,51 @@ impl WindowTracker {
                     && prev.anchor == settings.anchor
                     && prev.scale_with_window == settings.scale_with_window
                     && prev.hide_when_target_unavailable == settings.hide_when_target_unavailable
-                    && prev.offset_x.saturating_add(self.drag_offset.0) == settings.offset_x
-                    && prev.offset_y.saturating_add(self.drag_offset.1) == settings.offset_y
             });
-            self.active_settings = Some(settings.clone());
-            self.drag_offset = (0, 0);
-            if !offset_only_echo {
+            if non_offset_match {
+                let prev = self.active_settings.as_ref().expect("checked above");
+                let echo_pos = self
+                    .pending_offsets
+                    .iter()
+                    .position(|&pending| pending == (settings.offset_x, settings.offset_y));
+                if let Some(pos) = echo_pos {
+                    self.pending_offsets.drain(..=pos);
+                    let prev_total_x = prev.offset_x.saturating_add(self.drag_offset.0);
+                    let prev_total_y = prev.offset_y.saturating_add(self.drag_offset.1);
+                    self.drag_offset = (
+                        prev_total_x.saturating_sub(settings.offset_x),
+                        prev_total_y.saturating_sub(settings.offset_y),
+                    );
+                } else if prev.offset_x.saturating_add(self.drag_offset.0) == settings.offset_x
+                    && prev.offset_y.saturating_add(self.drag_offset.1) == settings.offset_y
+                {
+                    self.drag_offset = (0, 0);
+                    self.pending_offsets.clear();
+                } else {
+                    // External offset update (e.g. re-selecting the same window
+                    // with offset reset to 0).
+                    self.drag_offset = (0, 0);
+                    self.pending_offsets.clear();
+                    self.last_applied_overlay = None;
+                }
+                self.active_settings = Some(settings.clone());
+            } else {
+                pending_restore_scale = self.scaled_by_tracking && !settings.scale_with_window;
+                self.active_settings = Some(settings.clone());
+                self.drag_offset = (0, 0);
+                self.pending_offsets.clear();
                 self.bound_window_id = settings.target_window_id;
                 self.last_missing_scan_at = None;
                 self.reference_target_size = None;
+                self.active_scale_ratio = None;
                 self.last_applied_overlay = None;
                 self.last_target_bounds = None;
                 self.last_screens = None;
+                self.last_overlay_dpi_milli = None;
+                self.last_target_dpi_milli = None;
+                if pending_restore_scale {
+                    self.scaled_by_tracking = false;
+                }
             }
         }
 
@@ -149,6 +236,14 @@ impl WindowTracker {
                 settings.target_window_title.as_deref(),
             );
             if let Some(info) = &found {
+                if self.bound_window_id != Some(info.window_id) {
+                    // Re-binding to a different window ID (for example after
+                    // closing and reopening an app by owner/title) starts from
+                    // the new window's size as its 100% baseline.
+                    self.reference_target_size = None;
+                    self.last_applied_overlay = None;
+                    self.last_target_bounds = None;
+                }
                 self.bound_window_id = Some(info.window_id);
                 self.last_missing_scan_at = None;
             } else {
@@ -159,11 +254,15 @@ impl WindowTracker {
         };
 
         let Some(target) = target else {
+            let restore_configured_scale = self.scaled_by_tracking || pending_restore_scale;
+            self.scaled_by_tracking = false;
+            self.active_scale_ratio = None;
             self.last_applied_overlay = None;
             self.last_target_bounds = None;
             return WindowTrackingUpdate {
                 hidden_by_target: settings.hide_when_target_unavailable,
                 bounds: None,
+                restore_configured_scale,
                 actively_tracking: false,
                 target_level: None,
                 persisted_offset: None,
@@ -171,22 +270,34 @@ impl WindowTracker {
         };
 
         if !target.is_visible || target.is_minimized {
+            let restore_configured_scale = self.scaled_by_tracking || pending_restore_scale;
+            self.scaled_by_tracking = false;
+            self.active_scale_ratio = None;
             self.last_applied_overlay = None;
             self.last_target_bounds = None;
             return WindowTrackingUpdate {
                 hidden_by_target: settings.hide_when_target_unavailable,
                 bounds: None,
+                restore_configured_scale,
                 actively_tracking: false,
                 target_level: None,
                 persisted_offset: None,
             };
         }
 
-        // Record the target window's initial size when first attaching so
-        // proportional scaling measures changes relative to that baseline.
+        let target_dpi_scale = target.dpi_scale();
+        let target_dpi_milli = (target_dpi_scale * 1000.0).round() as u32;
+        let norm_target_w = (f64::from(target.bounds.width.max(1)) / target_dpi_scale).max(1.0);
+        let norm_target_h = (f64::from(target.bounds.height.max(1)) / target_dpi_scale).max(1.0);
+
+        // Record the target window's initial DPI-normalized size when first
+        // attaching so proportional scaling measures real resizes rather than
+        // monitor DPR changes.
         let (ref_w, ref_h) = *self
             .reference_target_size
-            .get_or_insert((target.bounds.width.max(1), target.bounds.height.max(1)));
+            .get_or_insert((norm_target_w, norm_target_h));
+        let ratio = ((norm_target_w / ref_w) * (norm_target_h / ref_h)).sqrt();
+        self.active_scale_ratio = settings.scale_with_window.then_some(ratio);
 
         // Do not fight an active right-button resize drag or misclassify the
         // changing frame geometry as a manual position drag.
@@ -194,9 +305,12 @@ impl WindowTracker {
             self.last_applied_overlay = None;
             self.last_target_bounds = Some(target.bounds);
             self.last_screens = Some(screens.to_vec());
+            self.last_overlay_dpi_milli = Some(overlay_dpi_milli);
+            self.last_target_dpi_milli = Some(target_dpi_milli);
             return WindowTrackingUpdate {
                 hidden_by_target: false,
                 bounds: None,
+                restore_configured_scale: false,
                 actively_tracking: true,
                 target_level: Some((target.window_id, target.window_level)),
                 persisted_offset: None,
@@ -204,72 +318,103 @@ impl WindowTracker {
         }
 
         // Detect if the user manually dragged the overlay window since our last
-        // placement, and preserve that relative offset so the user can freely
-        // position the cat anywhere on the tracked window.
+        // placement, and preserve that relative logical offset so the user can
+        // freely position the cat anywhere on the tracked window.
         //
         // Skip drag detection whenever:
         // - the overlay's own size changed (scale slider, right-click resize,
         //   or model switch — on macOS, AppKit keeps bottom-left Y fixed so
         //   top-left Y shifts with height),
         // - the display layout changed (monitor switch/unplug/rearrangement can
-        //   relocate windows or change the primary display height), or
+        //   relocate windows or change the primary display height),
+        // - either the overlay or target monitor DPR changed (WM_DPICHANGED or
+        //   backingScaleFactor transitions can relocate/snap windows), or
         // - the target window itself moved/resized on this tick.
         let screens_unchanged = self.last_screens.as_deref() == Some(screens);
         let target_unchanged = self.last_target_bounds == Some(target.bounds);
+        let overlay_dpr_unchanged = self.last_overlay_dpi_milli == Some(overlay_dpi_milli);
+        let target_dpi_unchanged = self.last_target_dpi_milli == Some(target_dpi_milli);
         let mut persisted_offset = None;
         if screens_unchanged
             && target_unchanged
+            && overlay_dpr_unchanged
+            && target_dpi_unchanged
             && let Some(last) = self.last_applied_overlay
             && current_overlay.width == last.width
             && current_overlay.height == last.height
             && (current_overlay.x != last.x || current_overlay.y != last.y)
         {
-            let dx = current_overlay.x.saturating_sub(last.x);
-            let dy = current_overlay.y.saturating_sub(last.y);
-            self.drag_offset.0 = self.drag_offset.0.saturating_add(dx);
-            self.drag_offset.1 = self.drag_offset.1.saturating_add(dy);
-            let total_x = settings.offset_x.saturating_add(self.drag_offset.0).clamp(
-                -MAXIMUM_WINDOW_TRACKING_OFFSET,
-                MAXIMUM_WINDOW_TRACKING_OFFSET,
-            );
-            let total_y = settings.offset_y.saturating_add(self.drag_offset.1).clamp(
-                -MAXIMUM_WINDOW_TRACKING_OFFSET,
-                MAXIMUM_WINDOW_TRACKING_OFFSET,
-            );
-            persisted_offset = Some((total_x, total_y));
+            let dx_logical = (f64::from(current_overlay.x.saturating_sub(last.x))
+                / target_dpi_scale)
+                .round() as i32;
+            let dy_logical = (f64::from(current_overlay.y.saturating_sub(last.y))
+                / target_dpi_scale)
+                .round() as i32;
+            if dx_logical != 0 || dy_logical != 0 {
+                self.drag_offset.0 = self.drag_offset.0.saturating_add(dx_logical);
+                self.drag_offset.1 = self.drag_offset.1.saturating_add(dy_logical);
+                let total_x = settings.offset_x.saturating_add(self.drag_offset.0).clamp(
+                    -MAXIMUM_WINDOW_TRACKING_OFFSET,
+                    MAXIMUM_WINDOW_TRACKING_OFFSET,
+                );
+                let total_y = settings.offset_y.saturating_add(self.drag_offset.1).clamp(
+                    -MAXIMUM_WINDOW_TRACKING_OFFSET,
+                    MAXIMUM_WINDOW_TRACKING_OFFSET,
+                );
+                if self.pending_offsets.back() != Some(&(total_x, total_y)) {
+                    if self.pending_offsets.len() >= MAX_PENDING_OFFSET_ECHOES {
+                        self.pending_offsets.pop_front();
+                    }
+                    self.pending_offsets.push_back((total_x, total_y));
+                }
+                persisted_offset = Some((total_x, total_y));
+            }
         }
 
         let (desired_width, desired_height) =
             if settings.scale_with_window && base_overlay_size.0 > 0 && base_overlay_size.1 > 0 {
+                self.scaled_by_tracking = true;
                 compute_scaled_size(
                     base_overlay_size,
                     configured_scale_percent,
+                    target_dpi_scale,
                     (ref_w, ref_h),
-                    (target.bounds.width, target.bounds.height),
+                    (norm_target_w, norm_target_h),
                 )
+            } else if pending_restore_scale
+                && configured_overlay_size.0 > 0
+                && configured_overlay_size.1 > 0
+            {
+                self.scaled_by_tracking = false;
+                configured_overlay_size
             } else {
                 (current_overlay.width, current_overlay.height)
             };
 
         let total_offset_x = settings.offset_x.saturating_add(self.drag_offset.0);
         let total_offset_y = settings.offset_y.saturating_add(self.drag_offset.1);
+        let native_offset_x = (f64::from(total_offset_x) * target_dpi_scale).round() as i32;
+        let native_offset_y = (f64::from(total_offset_y) * target_dpi_scale).round() as i32;
         let desired = anchored_bounds(
             target.bounds,
             desired_width,
             desired_height,
             settings.anchor,
-            total_offset_x,
-            total_offset_y,
+            native_offset_x,
+            native_offset_y,
         );
         let desired = clamp_tracked_bounds_to_screens(desired, screens, keep_inside_screen);
 
         self.last_target_bounds = Some(target.bounds);
         self.last_screens = Some(screens.to_vec());
+        self.last_overlay_dpi_milli = Some(overlay_dpi_milli);
+        self.last_target_dpi_milli = Some(target_dpi_milli);
         self.last_applied_overlay = Some(desired);
         let bounds = (desired != current_overlay).then_some(desired);
         WindowTrackingUpdate {
             hidden_by_target: false,
             bounds,
+            restore_configured_scale: pending_restore_scale,
             actively_tracking: true,
             target_level: Some((target.window_id, target.window_level)),
             persisted_offset,
@@ -305,18 +450,19 @@ fn clamp_tracked_bounds_to_screens(
 fn compute_scaled_size(
     base_overlay_size: (u32, u32),
     configured_scale_percent: u16,
-    reference_target: (u32, u32),
-    current_target: (u32, u32),
+    target_dpi_scale: f64,
+    reference_target: (f64, f64),
+    current_target: (f64, f64),
 ) -> (u32, u32) {
-    let ratio_w = f64::from(current_target.0.max(1)) / f64::from(reference_target.0.max(1));
-    let ratio_h = f64::from(current_target.1.max(1)) / f64::from(reference_target.1.max(1));
+    let ratio_w = current_target.0.max(1.0) / reference_target.0.max(1.0);
+    let ratio_h = current_target.1.max(1.0) / reference_target.1.max(1.0);
     let ratio = (ratio_w * ratio_h).sqrt();
     let effective_scale = (f64::from(configured_scale_percent) * ratio)
         .clamp(MIN_EFFECTIVE_SCALE_PERCENT, MAX_EFFECTIVE_SCALE_PERCENT);
-    let width = (f64::from(base_overlay_size.0) * effective_scale / 100.0)
+    let width = (f64::from(base_overlay_size.0) * effective_scale / 100.0 * target_dpi_scale)
         .round()
         .max(f64::from(MIN_OVERLAY_DIMENSION)) as u32;
-    let height = (f64::from(base_overlay_size.1) * effective_scale / 100.0)
+    let height = (f64::from(base_overlay_size.1) * effective_scale / 100.0 * target_dpi_scale)
         .round()
         .max(f64::from(MIN_OVERLAY_DIMENSION)) as u32;
     (width, height)
@@ -367,8 +513,20 @@ mod tests {
     use bongocat_platform::TrackedWindowBounds;
 
     fn target(x: i32, y: i32, width: u32, height: u32, visible: bool) -> TrackedWindowInfo {
+        target_with_id_and_dpi(42, x, y, width, height, 96, visible)
+    }
+
+    fn target_with_id_and_dpi(
+        window_id: u64,
+        x: i32,
+        y: i32,
+        width: u32,
+        height: u32,
+        dpi: u32,
+        visible: bool,
+    ) -> TrackedWindowInfo {
         TrackedWindowInfo {
-            window_id: 42,
+            window_id,
             owner_name: "Code".to_owned(),
             title: "BongoCat".to_owned(),
             bounds: TrackedWindowBounds {
@@ -378,6 +536,7 @@ mod tests {
                 height,
             },
             window_level: 0,
+            dpi,
             is_minimized: !visible,
             is_visible: visible,
         }
@@ -417,7 +576,9 @@ mod tests {
             &cfg,
             initial_overlay,
             (200, 150),
+            (200, 150),
             100,
+            1000,
             true,
             &screens,
             false,
@@ -429,6 +590,7 @@ mod tests {
             WindowTrackingUpdate {
                 hidden_by_target: false,
                 bounds: Some(OverlayWindowBounds::new(700, 500, 200, 150)),
+                restore_configured_scale: false,
                 actively_tracking: true,
                 target_level: Some((42, 0)),
                 persisted_offset: None,
@@ -439,7 +601,9 @@ mod tests {
             &cfg,
             OverlayWindowBounds::new(700, 500, 200, 150),
             (200, 150),
+            (200, 150),
             100,
+            1000,
             true,
             &screens,
             false,
@@ -462,7 +626,9 @@ mod tests {
             &cfg,
             OverlayWindowBounds::new(0, 0, 200, 150),
             (200, 150),
+            (200, 150),
             100,
+            1000,
             true,
             &screens,
             false,
@@ -475,7 +641,9 @@ mod tests {
             &cfg,
             OverlayWindowBounds::new(700, 550, 200, 150),
             (200, 150),
+            (200, 150),
             100,
+            1000,
             true,
             &screens,
             false,
@@ -498,7 +666,9 @@ mod tests {
             &cfg,
             OverlayWindowBounds::new(0, 0, 200, 150),
             (200, 150),
+            (200, 150),
             100,
+            1000,
             true,
             &screens,
             false,
@@ -515,7 +685,9 @@ mod tests {
             &cfg,
             OverlayWindowBounds::new(150, 130, 200, 150),
             (200, 150),
+            (200, 150),
             100,
+            1000,
             true,
             &screens,
             false,
@@ -530,7 +702,9 @@ mod tests {
             &cfg,
             OverlayWindowBounds::new(150, 130, 200, 150),
             (200, 150),
+            (200, 150),
             100,
+            1000,
             true,
             &screens,
             false,
@@ -553,7 +727,9 @@ mod tests {
             &cfg,
             OverlayWindowBounds::new(700, 550, 200, 150),
             (200, 150),
+            (200, 150),
             100,
+            1000,
             true,
             &screens,
             false,
@@ -567,7 +743,9 @@ mod tests {
             &cfg,
             OverlayWindowBounds::new(700, 550, 200, 150),
             (200, 150),
+            (200, 150),
             100,
+            1000,
             true,
             &screens,
             false,
@@ -590,7 +768,9 @@ mod tests {
             &cfg,
             OverlayWindowBounds::new(0, 0, 200, 150),
             (200, 150),
+            (200, 150),
             100,
+            1000,
             true,
             &screens,
             false,
@@ -604,7 +784,9 @@ mod tests {
             &cfg,
             OverlayWindowBounds::new(0, 0, 200, 150),
             (200, 150),
+            (200, 150),
             100,
+            1000,
             true,
             &screens,
             false,
@@ -620,7 +802,9 @@ mod tests {
             &cfg,
             OverlayWindowBounds::new(0, 0, 200, 150),
             (200, 150),
+            (200, 150),
             100,
+            1000,
             true,
             &screens,
             false,
@@ -646,7 +830,9 @@ mod tests {
             &cfg,
             OverlayWindowBounds::new(0, 0, 200, 150),
             (200, 150),
+            (200, 150),
             100,
+            1000,
             true,
             &screens,
             false,
@@ -664,7 +850,9 @@ mod tests {
             &cfg,
             OverlayWindowBounds::new(200, 250, 200, 150),
             (200, 150),
+            (200, 150),
             100,
+            1000,
             true,
             &screens,
             false,
@@ -689,7 +877,9 @@ mod tests {
             &cfg,
             OverlayWindowBounds::new(0, 0, 200, 150),
             (200, 150),
+            (200, 150),
             100,
+            1000,
             true,
             &dual_screens,
             false,
@@ -709,7 +899,9 @@ mod tests {
             &cfg,
             OverlayWindowBounds::new(100, 100, 200, 150),
             (200, 150),
+            (200, 150),
             100,
+            1000,
             true,
             &single_screen,
             false,
@@ -736,7 +928,9 @@ mod tests {
             &cfg,
             OverlayWindowBounds::new(0, 0, 200, 150),
             (200, 150),
+            (200, 150),
             100,
+            1000,
             true,
             &screens,
             false,
@@ -754,7 +948,9 @@ mod tests {
             &cfg,
             OverlayWindowBounds::new(700, 400, 400, 300),
             (200, 150),
+            (400, 300),
             200,
+            1000,
             true,
             &screens,
             false,
@@ -779,7 +975,9 @@ mod tests {
             &cfg,
             OverlayWindowBounds::new(0, 0, 200, 150),
             (200, 150),
+            (200, 150),
             100,
+            1000,
             false,
             &screens,
             false,
@@ -796,7 +994,9 @@ mod tests {
             &cfg,
             OverlayWindowBounds::new(1800, 550, 200, 150),
             (200, 150),
+            (200, 150),
             100,
+            1000,
             false,
             &screens,
             false,
@@ -805,5 +1005,354 @@ mod tests {
         );
         let recovered = offscreen.bounds.expect("recovered onto screen");
         assert!(bounds_inside_screens(&screens, recovered));
+    }
+
+    #[test]
+    fn lagged_offset_echo_during_continuous_drag_does_not_bounce_back() {
+        let mut tracker = WindowTracker::default();
+        let cfg = settings(WindowTrackingAnchor::TopLeft);
+        let screens = [screen(0, 0, 1920, 1080)];
+
+        let _ = tracker.observe(
+            &cfg,
+            OverlayWindowBounds::new(0, 0, 200, 150),
+            (200, 150),
+            (200, 150),
+            100,
+            1000,
+            true,
+            &screens,
+            false,
+            Duration::ZERO,
+            |_, _, _| Some(target(100, 100, 800, 600, true)),
+        );
+
+        // First drag step -> emits (50, 30).
+        let drag1 = tracker.observe(
+            &cfg,
+            OverlayWindowBounds::new(150, 130, 200, 150),
+            (200, 150),
+            (200, 150),
+            100,
+            1000,
+            true,
+            &screens,
+            false,
+            Duration::from_millis(16),
+            |_, _, _| Some(target(100, 100, 800, 600, true)),
+        );
+        assert_eq!(drag1.persisted_offset, Some((50, 30)));
+
+        // Second drag step before echo arrives -> emits (65, 40).
+        let drag2 = tracker.observe(
+            &cfg,
+            OverlayWindowBounds::new(165, 140, 200, 150),
+            (200, 150),
+            (200, 150),
+            100,
+            1000,
+            true,
+            &screens,
+            false,
+            Duration::from_millis(32),
+            |_, _, _| Some(target(100, 100, 800, 600, true)),
+        );
+        assert_eq!(drag2.persisted_offset, Some((65, 40)));
+
+        // Lagged echo of (50, 30) arrives; overlay must stay at (165, 140).
+        let mut lagged = cfg.clone();
+        lagged.offset_x = 50;
+        lagged.offset_y = 30;
+        let after_echo = tracker.observe(
+            &lagged,
+            OverlayWindowBounds::new(165, 140, 200, 150),
+            (200, 150),
+            (200, 150),
+            100,
+            1000,
+            true,
+            &screens,
+            false,
+            Duration::from_millis(48),
+            |_, _, _| Some(target(100, 100, 800, 600, true)),
+        );
+        assert_eq!(after_echo.bounds, None);
+
+        // Final echo (65, 40) settles with zero jump.
+        let mut final_cfg = cfg.clone();
+        final_cfg.offset_x = 65;
+        final_cfg.offset_y = 40;
+        let settled = tracker.observe(
+            &final_cfg,
+            OverlayWindowBounds::new(165, 140, 200, 150),
+            (200, 150),
+            (200, 150),
+            100,
+            1000,
+            true,
+            &screens,
+            false,
+            Duration::from_millis(64),
+            |_, _, _| Some(target(100, 100, 800, 600, true)),
+        );
+        assert_eq!(settled.bounds, None);
+
+        // External reset back to (0, 0) (not in pending echoes) snaps back.
+        let reset = tracker.observe(
+            &cfg,
+            OverlayWindowBounds::new(165, 140, 200, 150),
+            (200, 150),
+            (200, 150),
+            100,
+            1000,
+            true,
+            &screens,
+            false,
+            Duration::from_millis(80),
+            |_, _, _| Some(target(100, 100, 800, 600, true)),
+        );
+        assert_eq!(
+            reset.bounds,
+            Some(OverlayWindowBounds::new(100, 100, 200, 150))
+        );
+    }
+
+    #[test]
+    fn disabling_tracking_or_scale_with_window_restores_configured_size() {
+        let mut tracker = WindowTracker::default();
+        let cfg = settings(WindowTrackingAnchor::BottomRight);
+        let screens = [screen(0, 0, 2560, 1440)];
+
+        let _ = tracker.observe(
+            &cfg,
+            OverlayWindowBounds::new(0, 0, 200, 150),
+            (200, 150),
+            (200, 150),
+            100,
+            1000,
+            true,
+            &screens,
+            false,
+            Duration::ZERO,
+            |_, _, _| Some(target(100, 100, 800, 600, true)),
+        );
+        let scaled = tracker.observe(
+            &cfg,
+            OverlayWindowBounds::new(700, 550, 200, 150),
+            (200, 150),
+            (200, 150),
+            100,
+            1000,
+            true,
+            &screens,
+            false,
+            Duration::from_millis(16),
+            |_, _, _| Some(target(100, 100, 1600, 1200, true)),
+        );
+        assert_eq!(scaled.bounds.map(|b| (b.width, b.height)), Some((400, 300)));
+
+        // Turning off scale_with_window restores configured (200, 150) in one step.
+        let mut no_scale = cfg.clone();
+        no_scale.scale_with_window = false;
+        let unscaled = tracker.observe(
+            &no_scale,
+            OverlayWindowBounds::new(1300, 1000, 400, 300),
+            (200, 150),
+            (200, 150),
+            100,
+            1000,
+            true,
+            &screens,
+            false,
+            Duration::from_millis(32),
+            |_, _, _| Some(target(100, 100, 1600, 1200, true)),
+        );
+        assert!(unscaled.restore_configured_scale);
+        assert_eq!(
+            unscaled.bounds.map(|b| (b.width, b.height)),
+            Some((200, 150))
+        );
+
+        // Re-enable scaling, grow again, then disable tracking completely.
+        let _ = tracker.observe(
+            &cfg,
+            OverlayWindowBounds::new(1500, 1150, 200, 150),
+            (200, 150),
+            (200, 150),
+            100,
+            1000,
+            true,
+            &screens,
+            false,
+            Duration::from_millis(48),
+            |_, _, _| Some(target(100, 100, 800, 600, true)),
+        );
+        let _ = tracker.observe(
+            &cfg,
+            OverlayWindowBounds::new(700, 550, 200, 150),
+            (200, 150),
+            (200, 150),
+            100,
+            1000,
+            true,
+            &screens,
+            false,
+            Duration::from_millis(64),
+            |_, _, _| Some(target(100, 100, 1600, 1200, true)),
+        );
+        let mut disabled = cfg;
+        disabled.enabled = false;
+        let stopped = tracker.observe(
+            &disabled,
+            OverlayWindowBounds::new(1300, 1000, 400, 300),
+            (200, 150),
+            (200, 150),
+            100,
+            1000,
+            true,
+            &screens,
+            false,
+            Duration::from_millis(80),
+            |_, _, _| Some(target(100, 100, 1600, 1200, true)),
+        );
+        assert!(stopped.restore_configured_scale);
+        assert!(!stopped.actively_tracking);
+    }
+
+    #[test]
+    fn rebinding_to_reopened_window_resets_reference_target_size() {
+        let mut tracker = WindowTracker::default();
+        let cfg = settings(WindowTrackingAnchor::BottomRight);
+        let screens = [screen(0, 0, 2560, 1440)];
+
+        let _ = tracker.observe(
+            &cfg,
+            OverlayWindowBounds::new(0, 0, 200, 150),
+            (200, 150),
+            (200, 150),
+            100,
+            1000,
+            true,
+            &screens,
+            false,
+            Duration::ZERO,
+            |_, _, _| Some(target_with_id_and_dpi(42, 100, 100, 800, 600, 96, true)),
+        );
+
+        // Original window closes.
+        let missing = tracker.observe(
+            &cfg,
+            OverlayWindowBounds::new(700, 550, 200, 150),
+            (200, 150),
+            (200, 150),
+            100,
+            1000,
+            true,
+            &screens,
+            false,
+            Duration::from_millis(16),
+            |_, _, _| None,
+        );
+        assert!(!missing.actively_tracking);
+
+        // App reopens as window_id=99 at double size (1600x1200); reference resets
+        // so the cat stays at configured 100% (200x150) instead of jumping to 400x300.
+        let reopened = tracker.observe(
+            &cfg,
+            OverlayWindowBounds::new(700, 550, 200, 150),
+            (200, 150),
+            (200, 150),
+            100,
+            1000,
+            true,
+            &screens,
+            false,
+            Duration::from_millis(600),
+            |_, _, _| Some(target_with_id_and_dpi(99, 100, 100, 1600, 1200, 96, true)),
+        );
+        assert_eq!(
+            reopened.bounds.map(|b| (b.width, b.height)),
+            Some((200, 150))
+        );
+    }
+
+    #[test]
+    fn dpr_change_does_not_double_scale_drift_offset_or_infer_drag() {
+        let mut tracker = WindowTracker::default();
+        let mut cfg = settings(WindowTrackingAnchor::TopLeft);
+        cfg.offset_x = 50;
+        cfg.offset_y = 30;
+        let screens = [screen(0, 0, 3840, 2160)];
+
+        // Monitor A at 96 DPI (1.0x): target is 800x600 physical, cat is 200x150, offset (50, 30).
+        let first = tracker.observe(
+            &cfg,
+            OverlayWindowBounds::new(0, 0, 200, 150),
+            (200, 150),
+            (200, 150),
+            100,
+            1000,
+            true,
+            &screens,
+            false,
+            Duration::ZERO,
+            |_, _, _| Some(target_with_id_and_dpi(42, 100, 100, 800, 600, 96, true)),
+        );
+        assert_eq!(
+            first.bounds,
+            Some(OverlayWindowBounds::new(150, 130, 200, 150))
+        );
+
+        // Move to Monitor B at 192 DPI (2.0x): physical target doubles to 1600x1200,
+        // same logical size! Cat must become 400x300 (2x physical = 1x visual),
+        // NOT 800x600 (4x), and offset must scale to (100, 60) physical px.
+        let hidpi = tracker.observe(
+            &cfg,
+            OverlayWindowBounds::new(150, 130, 200, 150),
+            (200, 150),
+            (200, 150),
+            100,
+            2000,
+            true,
+            &screens,
+            false,
+            Duration::from_millis(16),
+            |_, _, _| Some(target_with_id_and_dpi(42, 200, 200, 1600, 1200, 192, true)),
+        );
+        assert_eq!(
+            hidpi.bounds,
+            Some(OverlayWindowBounds::new(300, 260, 400, 300))
+        );
+        assert_eq!(hidpi.persisted_offset, None);
+
+        // Overlay DPR change alone (WM_DPICHANGED / backingScaleFactor transition)
+        // must NOT be misclassified as a user drag even when screens & target are unchanged.
+        let overlay_dpr_shift = tracker.observe(
+            &cfg,
+            OverlayWindowBounds::new(380, 310, 400, 300),
+            (200, 150),
+            (200, 150),
+            100,
+            1500,
+            true,
+            &screens,
+            false,
+            Duration::from_millis(32),
+            |_, _, _| Some(target_with_id_and_dpi(42, 200, 200, 1600, 1200, 192, true)),
+        );
+        assert_eq!(overlay_dpr_shift.persisted_offset, None);
+        assert_eq!(
+            overlay_dpr_shift.bounds,
+            Some(OverlayWindowBounds::new(300, 260, 400, 300))
+        );
+    }
+
+    #[test]
+    fn resize_outcome_divides_out_active_target_scale_ratio() {
+        assert_eq!(configured_scale_for_resize_outcome(210, Some(2.0)), 105);
+        assert_eq!(configured_scale_for_resize_outcome(210, None), 210);
+        assert_eq!(configured_scale_for_resize_outcome(210, Some(0.0)), 210);
+        assert_eq!(configured_scale_for_resize_outcome(25, Some(4.0)), 25);
+        assert_eq!(configured_scale_for_resize_outcome(400, Some(0.5)), 400);
     }
 }

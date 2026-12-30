@@ -140,7 +140,7 @@ pub struct OverlayConfig {
 }
 
 /// Maximum horizontal or vertical offset from a tracked window anchor, in
-/// logical pixels.
+/// logical pixels (logical points on macOS; 96-DPI-normalized units on Windows).
 pub const MAXIMUM_WINDOW_TRACKING_OFFSET: i32 = 4_000;
 
 /// Maximum byte length for a persisted tracked window owner name.

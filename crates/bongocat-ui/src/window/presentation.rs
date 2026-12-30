@@ -132,12 +132,20 @@ impl TrackedWindowChoice {
         }
     }
 
-    pub(super) fn format_label(owner_name: &str, title: Option<&str>) -> SharedString {
+    pub(super) fn format_label(
+        owner_name: &str,
+        title: Option<&str>,
+        window_id: Option<u64>,
+    ) -> SharedString {
         match title.map(str::trim).filter(|title| !title.is_empty()) {
             Some(title) if !title.eq_ignore_ascii_case(owner_name) => {
                 format!("{owner_name} — {title}").into()
             }
-            _ => owner_name.to_owned().into(),
+            Some(_) => owner_name.to_owned().into(),
+            None => match window_id {
+                Some(id) => format!("{owner_name} (#{id})").into(),
+                None => owner_name.to_owned().into(),
+            },
         }
     }
 
@@ -177,7 +185,11 @@ pub(super) fn window_tracking_target_options(
             window_id: Some(window.window_id),
             owner_name: Some(window.owner_name.clone()),
             title: title.clone(),
-            label: TrackedWindowChoice::format_label(&window.owner_name, title.as_deref()),
+            label: TrackedWindowChoice::format_label(
+                &window.owner_name,
+                title.as_deref(),
+                Some(window.window_id),
+            ),
         }
     }));
     if configured.target_owner_name.is_some()
@@ -191,7 +203,11 @@ pub(super) fn window_tracking_target_options(
             window_id: configured.target_window_id,
             owner_name: Some(owner_name.clone()),
             title: title.clone(),
-            label: TrackedWindowChoice::format_label(&owner_name, title.as_deref()),
+            label: TrackedWindowChoice::format_label(
+                &owner_name,
+                title.as_deref(),
+                configured.target_window_id,
+            ),
         });
     }
     options

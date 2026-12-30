@@ -94,7 +94,7 @@ use taskbar_settle::{
 
 use gamepad_observer::GamepadConnectionObserver;
 use model_cover::{COVER_CAPTURE_POLL_INTERVAL_MS, capture_model_cover_without_blocking};
-use overlay_placement::OverlayPlacementDebouncer;
+use overlay_placement::{OverlayPlacementDebouncer, WindowTrackingOffsetDebouncer};
 use preset_root::preset_root;
 #[cfg(target_os = "macos")]
 use product_icons::ProductDockIcon;
@@ -1209,6 +1209,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut shutdown_flush_started = false;
             let mut last_overlay_bounds = None;
             let mut overlay_placement_debouncer = OverlayPlacementDebouncer::default();
+            let mut window_tracking_offset_debouncer = WindowTrackingOffsetDebouncer::default();
             let mut gamepad_connections = GamepadConnectionObserver::default();
             let mut retry_delay = None;
             #[cfg(target_os = "macos")]
@@ -1246,7 +1247,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 let context_menu_requested = context_menu_receiver.try_recv().is_ok();
                 let resize_outcome = resize_receiver.try_recv().ok();
-                let tracking_offset_outcome = tracking_offset_receiver.try_recv().ok();
+                let mut tracking_offset_outcome = None;
+                while let Ok(outcome) = tracking_offset_receiver.try_recv() {
+                    tracking_offset_outcome = Some(outcome);
+                }
+                let mut tracking_scale_ratio = None;
                 #[cfg(target_os = "macos")]
                 let (keep_running, next_retry_delay) = cx.update(|cx| {
                     if !cx.has_global::<ProductCoordinator>() {
@@ -1258,11 +1263,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         if !coordinator.frame_source_running {
                             return (false, None);
                         }
-                        let result = coordinator
+                        let overlay = coordinator
                             .overlay
                             .as_mut()
-                            .expect("product overlay owner is present")
-                            .tick();
+                            .expect("product overlay owner is present");
+                        let result = overlay.tick();
+                        tracking_scale_ratio = overlay.tracking_scale_ratio();
                         if context_menu_requested
                             && let Some(menu) = coordinator.system_menu.as_mut()
                             && let Some(overlay) = coordinator.overlay.as_ref()
@@ -1366,6 +1372,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .as_mut()
                         .expect("product overlay owner is present while the frame source runs");
                     let result = overlay.tick();
+                    tracking_scale_ratio = overlay.tracking_scale_ratio();
                     if result.is_ok()
                         && let Ok(bounds) = overlay.window_bounds()
                         && last_overlay_bounds != Some(bounds)
@@ -1509,17 +1516,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 // A right-button resize drag reports the scale it settled on
                 // after it has already resized the window, so this only brings
-                // the stored configuration to the same number.
+                // the stored configuration to the same number. When
+                // `scale_with_window` is active, divide out the current target
+                // ratio so the stored base scale does not double-apply on the
+                // next tick.
                 if let Some(outcome) = resize_outcome {
-                    publish_overlay_scale(&frame_settings_client, outcome.scale_percent).await;
+                    let configured_scale = bongocat_overlay::configured_scale_for_resize_outcome(
+                        outcome.scale_percent,
+                        tracking_scale_ratio,
+                    );
+                    publish_overlay_scale(&frame_settings_client, configured_scale).await;
                 }
+                let now = Instant::now();
                 if let Some(outcome) = tracking_offset_outcome {
-                    publish_window_tracking_offset(
-                        &frame_settings_client,
-                        outcome.offset_x,
-                        outcome.offset_y,
-                    )
-                    .await;
+                    window_tracking_offset_debouncer
+                        .observe((outcome.offset_x, outcome.offset_y), now);
+                }
+                if let Some((offset_x, offset_y)) = window_tracking_offset_debouncer.take_due(now) {
+                    publish_window_tracking_offset(&frame_settings_client, offset_x, offset_y)
+                        .await;
                 }
                 // Gamepad connectivity is a product behaviour the settings
                 // service owns, so the frame source only reports the transition.
@@ -1551,6 +1566,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if sent {
                     overlay_placement_debouncer.mark_sent(bounds);
                 }
+            }
+            if let Some((offset_x, offset_y)) = window_tracking_offset_debouncer.flush() {
+                publish_window_tracking_offset(&frame_settings_client, offset_x, offset_y).await;
             }
         })
         .detach();
