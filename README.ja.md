@@ -31,6 +31,10 @@
   </p>
 </div>
 
+<div align="center">
+  <a href="https://www.huamiangan.ai/register?aff=MTQ8QC9G6NE6"><picture><source media="(prefers-color-scheme: dark)" srcset="./docs/assets/readme/workaider-dark.png" /><source media="(prefers-color-scheme: light)" srcset="./docs/assets/readme/workaider-light.png" /><img src="./docs/assets/readme/workaider-light.png" width="270" alt="WorkAider — One API for GPT · Claude · Gemini · Grok（スポンサー）" /></picture></a>&nbsp;&nbsp;<a href="https://api.nexarelay.com"><picture><source media="(prefers-color-scheme: dark)" srcset="./docs/assets/readme/nexarelay-dark.png" /><source media="(prefers-color-scheme: light)" srcset="./docs/assets/readme/nexarelay-light.png" /><img src="./docs/assets/readme/nexarelay-light.png" width="270" alt="NexaRelay — One API for GPT · Claude · Gemini（スポンサー）" /></picture></a>&nbsp;&nbsp;<a href="https://api.choosec.cn/sign-up?aff=k9s9"><picture><source media="(prefers-color-scheme: dark)" srcset="./docs/assets/readme/choosec-dark.png" /><source media="(prefers-color-scheme: light)" srcset="./docs/assets/readme/choosec-light.png" /><img src="./docs/assets/readme/choosec-light.png" width="270" alt="ChooseC API — One API for 260+ AI models（スポンサー）" /></picture></a>
+</div>
+
 <table width="100%">
   <thead>
     <tr>
