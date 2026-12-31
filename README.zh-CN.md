@@ -2,7 +2,7 @@
 
 <div align="center">
 
-[English](README.md) | 简体中文 | [日本語](README.ja.md)
+[English](README.md) | 简体中文 | [日本語](README.ja-JP.md)
 
 </div>
 
@@ -17,19 +17,13 @@
     <a href="https://github.com/ayangweb/BongoCat/releases/latest"><img src="https://img.shields.io/github/v/release/ayangweb/BongoCat?label=release&sort=semver&style=flat-square" /></a>
     <a href="https://github.com/ayangweb/BongoCat/releases"><img src="https://img.shields.io/github/downloads/ayangweb/BongoCat/total?style=flat-square" /></a>
   </p>
-
-  <p>
-    <a href="https://trendshift.io/developers/8507" target="_blank"><img src="https://trendshift.io/api/badge/developers/8507" alt="ayangweb | Trendshift" width="250" height="55" /></a>
-    <a href="https://trendshift.io/repositories/14605" target="_blank"><img src="https://trendshift.io/api/badge/repositories/14605" alt="ayangweb%2FBongoCat | Trendshift" width="250" height="55" /></a>
-    <a href="https://hellogithub.com/repository/7d23863fd4be47b39e816193ded385c9" target="_blank">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="https://abroad.hellogithub.com/v1/widgets/recommend.svg?rid=7d23863fd4be47b39e816193ded385c9&claim_uid=5ihRVIuTYBmSGtQ&theme=dark" />
-        <source media="(prefers-color-scheme: light)" srcset="https://abroad.hellogithub.com/v1/widgets/recommend.svg?rid=7d23863fd4be47b39e816193ded385c9&claim_uid=5ihRVIuTYBmSGtQ&theme=neutral" />
-        <img alt="HelloGitHub" src="https://abroad.hellogithub.com/v1/widgets/recommend.svg?rid=7d23863fd4be47b39e816193ded385c9&claim_uid=5ihRVIuTYBmSGtQ&theme=neutral" width="250" height="55" />
-      </picture>
-    </a>
-  </p>
 </div>
+
+<div align="center">
+  <a href="https://www.huamiangan.ai/register?aff=MTQ8QC9G6NE6"><picture><source media="(prefers-color-scheme: dark)" srcset="./docs/assets/readme/workaider-dark.png" /><source media="(prefers-color-scheme: light)" srcset="./docs/assets/readme/workaider-light.png" /><img src="./docs/assets/readme/workaider-light.png" width="270" alt="WorkAider — One API for GPT · Claude · Gemini · Grok（赞助）" /></picture></a>&nbsp;&nbsp;<a href="https://api.nexarelay.com"><picture><source media="(prefers-color-scheme: dark)" srcset="./docs/assets/readme/nexarelay-dark.png" /><source media="(prefers-color-scheme: light)" srcset="./docs/assets/readme/nexarelay-light.png" /><img src="./docs/assets/readme/nexarelay-light.png" width="270" alt="NexaRelay — One API for GPT · Claude · Gemini（赞助）" /></picture></a>&nbsp;&nbsp;<a href="https://api.choosec.cn/sign-up?aff=k9s9"><picture><source media="(prefers-color-scheme: dark)" srcset="./docs/assets/readme/choosec-dark.png" /><source media="(prefers-color-scheme: light)" srcset="./docs/assets/readme/choosec-light.png" /><img src="./docs/assets/readme/choosec-light.png" width="270" alt="ChooseC API — One API for 260+ AI models（赞助）" /></picture></a>
+</div>
+
+<br />
 
 <table width="100%">
   <thead>
@@ -40,8 +34,8 @@
   </thead>
   <tbody>
     <tr>
-      <td width="50%" align="center"><img src="https://i0.hdslb.com/bfs/openplatform/56f72568579bb44284382fe1f9b9049a700282d3.png" alt="macOS" width="100%" /></td>
-      <td width="50%" align="center"><img src="https://i0.hdslb.com/bfs/openplatform/65129576aa3062f840d0640c060298c1d52b9be2.png" alt="Windows" width="100%" /></td>
+      <td width="50%" align="center"><img src="./docs/assets/readme/preview-macos.png" alt="macOS" width="100%" /></td>
+      <td width="50%" align="center"><img src="./docs/assets/readme/preview-windows.png" alt="Windows" width="100%" /></td>
     </tr>
   </tbody>
 </table>
@@ -78,15 +72,15 @@ BongoCat 是一款面向 Windows 和 macOS 的桌面陪伴应用。一只 Live2D
           <picture>
             <source
               media="(prefers-color-scheme: dark)"
-              srcset="https://i0.hdslb.com/bfs/openplatform/8ecdc4982ab01b59d7731fcca3ec26631a274560.png"
+              srcset="./docs/assets/readme/qq-group-1-dark.png"
             />
             <source
               media="(prefers-color-scheme: light)"
-              srcset="https://i0.hdslb.com/bfs/openplatform/09f56580397063e1819c4c2ed63d07dee12720e1.png"
+              srcset="./docs/assets/readme/qq-group-1-light.png"
             />
             <img
               alt="QQ 群 1"
-              src="https://i0.hdslb.com/bfs/openplatform/09f56580397063e1819c4c2ed63d07dee12720e1.png"
+              src="./docs/assets/readme/qq-group-1-light.png"
               height="250"
             />
           </picture>
@@ -97,15 +91,15 @@ BongoCat 是一款面向 Windows 和 macOS 的桌面陪伴应用。一只 Live2D
           <picture>
             <source
               media="(prefers-color-scheme: dark)"
-              srcset="https://i0.hdslb.com/bfs/openplatform/473c522487ff33e0f32b15466aeb0734f17161c8.png"
+              srcset="./docs/assets/readme/qq-group-2-dark.png"
             />
             <source
               media="(prefers-color-scheme: light)"
-              srcset="https://i0.hdslb.com/bfs/openplatform/d5ae8c5af6ae1d0a1f066705ee822d1287384cf6.png"
+              srcset="./docs/assets/readme/qq-group-2-light.png"
             />
             <img
               alt="QQ 群 2"
-              src="https://i0.hdslb.com/bfs/openplatform/d5ae8c5af6ae1d0a1f066705ee822d1287384cf6.png"
+              src="./docs/assets/readme/qq-group-2-light.png"
               height="250"
             />
           </picture>
@@ -120,9 +114,9 @@ BongoCat 是一款面向 Windows 和 macOS 的桌面陪伴应用。一只 Live2D
 每一份认可都值得被珍视！赞赏随缘，心意无价，谢谢你的支持 ❤️
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://i0.hdslb.com/bfs/openplatform/e7438bff14cdfb6bfd0feacbb482f99ea4093294.png" />
-  <source media="(prefers-color-scheme: light)" srcset="https://i0.hdslb.com/bfs/openplatform/da55cc3ec1556580c91e59f589792866c998c7c6.png" />
-  <img alt="微信赞赏码" src="https://i0.hdslb.com/bfs/openplatform/da55cc3ec1556580c91e59f589792866c998c7c6.png" height="250" />
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/readme/donate-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="./docs/assets/readme/donate-light.png" />
+  <img alt="微信赞赏码" src="./docs/assets/readme/donate-light.png" height="250" />
 </picture>
 
 ## 贡献指南
