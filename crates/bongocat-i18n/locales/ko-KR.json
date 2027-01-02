@@ -331,7 +331,8 @@
       "dock_icon_update_failed": "Dock 아이콘을 변경할 수 없습니다.",
       "window_hide_failed": "설정 창을 숨길 수 없습니다",
       "window_layout_save_failed": "창 배치를 저장할 수 없습니다",
-      "application_shutdown_failed": "BongoCat을 완전히 종료할 수 없습니다"
+      "application_shutdown_failed": "BongoCat을 완전히 종료할 수 없습니다",
+      "tracked_window_unavailable": "선택한 창을 더 이상 사용할 수 없습니다. 창 목록을 다시 열어 다른 창을 선택하세요."
     }
   },
   "settings": {

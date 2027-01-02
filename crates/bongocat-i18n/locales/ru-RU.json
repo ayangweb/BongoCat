@@ -331,7 +331,8 @@
       "dock_icon_update_failed": "Не удалось обновить значок в Dock.",
       "window_hide_failed": "Не удалось скрыть окно настроек",
       "window_layout_save_failed": "Не удалось сохранить расположение окна",
-      "application_shutdown_failed": "Не удалось полностью завершить работу BongoCat"
+      "application_shutdown_failed": "Не удалось полностью завершить работу BongoCat",
+      "tracked_window_unavailable": "Выбранное окно больше недоступно. Откройте список окон заново, чтобы выбрать другое."
     }
   },
   "settings": {

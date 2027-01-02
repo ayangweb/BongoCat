@@ -331,7 +331,8 @@
       "dock_icon_update_failed": "Could not update the Dock icon.",
       "window_hide_failed": "Settings window could not be hidden",
       "window_layout_save_failed": "The window layout could not be saved",
-      "application_shutdown_failed": "BongoCat could not close completely"
+      "application_shutdown_failed": "BongoCat could not close completely",
+      "tracked_window_unavailable": "The selected window is no longer available. Reopen the window list to choose another."
     }
   },
   "settings": {

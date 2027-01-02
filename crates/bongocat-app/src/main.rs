@@ -1137,6 +1137,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     Ok(true) => {}
                     Ok(false) => break,
                     Err(error) => {
+                        if matches!(action, SystemMenuAction::SelectTrackedWindow(Some(_))) {
+                            let settings_window = cx.update(|cx| {
+                                cx.try_global::<ProductCoordinator>()
+                                    .and_then(|coordinator| coordinator.settings_window.clone())
+                            });
+                            if let Some(settings_window) = settings_window {
+                                let _ = settings_window.update(cx, |view, _, cx| {
+                                    view.report_service_error(
+                                        SettingsError::new(
+                                            SettingsErrorCode::TrackedWindowUnavailable,
+                                        ),
+                                        cx,
+                                    );
+                                });
+                            }
+                        }
                         record_failure(&system_menu_failures, error);
                         if let Err(error) =
                             refresh_system_menu_presentation(&system_menu_action_client, cx).await
@@ -1527,12 +1543,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 let now = Instant::now();
                 if let Some(outcome) = tracking_offset_outcome {
-                    window_tracking_offset_debouncer
-                        .observe((outcome.offset_x, outcome.offset_y), now);
+                    window_tracking_offset_debouncer.observe(outcome, now);
                 }
-                if let Some((offset_x, offset_y)) = window_tracking_offset_debouncer.take_due(now) {
-                    publish_window_tracking_offset(&frame_settings_client, offset_x, offset_y)
-                        .await;
+                if let Some(outcome) = window_tracking_offset_debouncer.take_due(now) {
+                    publish_window_tracking_offset(&frame_settings_client, outcome).await;
                 }
                 // Gamepad connectivity is a product behaviour the settings
                 // service owns, so the frame source only reports the transition.
@@ -1565,8 +1579,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     overlay_placement_debouncer.mark_sent(bounds);
                 }
             }
-            if let Some((offset_x, offset_y)) = window_tracking_offset_debouncer.flush() {
-                publish_window_tracking_offset(&frame_settings_client, offset_x, offset_y).await;
+            if let Some(outcome) = window_tracking_offset_debouncer.flush() {
+                publish_window_tracking_offset(&frame_settings_client, outcome).await;
             }
         })
         .detach();

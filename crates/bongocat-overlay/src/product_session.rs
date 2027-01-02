@@ -72,10 +72,17 @@ pub struct OverlayResizeOutcome {
 
 /// An updated window-tracking relative offset produced when the user drags the
 /// overlay while attached to a tracked window.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+///
+/// Carries the tracked target identity observed when the drag occurred so a
+/// debounced write cannot overwrite a different target selected in the
+/// meantime.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OverlayTrackingOffsetOutcome {
     pub offset_x: i32,
     pub offset_y: i32,
+    pub target_window_id: Option<u64>,
+    pub target_owner_name: Option<String>,
+    pub target_window_title: Option<String>,
 }
 
 /// Optional application-owned event handoffs consumed by the native overlay.

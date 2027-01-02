@@ -97,7 +97,8 @@ Windows (ADR-0096) and macOS (`NSStatusWindowLevel`).
   menu (which refreshes live desktop windows right before opening), so the
   tray menu never displays an empty or stale window list.
 - Selecting a window from the context menu that has closed before click leaves
-  existing settings untouched and surfaces an error notification.
+  existing settings untouched, surfaces a localized error notification in the
+  Settings window when open, records the failure, and refreshes the menu.
 - Selecting `None` in either Settings or the context menu sets `enabled = false`
   and clears target fields and offsets.
 

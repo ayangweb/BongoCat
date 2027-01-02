@@ -331,7 +331,8 @@
       "dock_icon_update_failed": "Không thể cập nhật biểu tượng Dock.",
       "window_hide_failed": "Không thể ẩn cửa sổ cài đặt",
       "window_layout_save_failed": "Không thể lưu bố cục cửa sổ",
-      "application_shutdown_failed": "BongoCat không thể đóng hoàn toàn"
+      "application_shutdown_failed": "BongoCat không thể đóng hoàn toàn",
+      "tracked_window_unavailable": "Cửa sổ đã chọn không còn khả dụng. Hãy mở lại danh sách cửa sổ để chọn cửa sổ khác."
     }
   },
   "settings": {

@@ -331,7 +331,8 @@
       "dock_icon_update_failed": "تعذّر تحديث أيقونة Dock.",
       "window_hide_failed": "تعذّر إخفاء نافذة الإعدادات",
       "window_layout_save_failed": "تعذّر حفظ تخطيط النافذة",
-      "application_shutdown_failed": "تعذّر إغلاق BongoCat بالكامل"
+      "application_shutdown_failed": "تعذّر إغلاق BongoCat بالكامل",
+      "tracked_window_unavailable": "النافذة المحددة لم تعد متاحة. أعد فتح قائمة النوافذ لاختيار نافذة أخرى."
     }
   },
   "settings": {

@@ -25,6 +25,18 @@ pub(crate) const MISSING_TARGET_RESCAN_INTERVAL: Duration = Duration::from_milli
 /// configuration echoes while still allowing external offset resets.
 const MAX_PENDING_OFFSET_ECHOES: usize = 256;
 
+/// Maximum time to hold a manual right-button resize override while waiting
+/// for the matching `scale_percent` configuration echo. If publishing fails,
+/// expiring the override prevents future slider edits from being shadowed.
+const MANUAL_RESIZE_ECHO_TIMEOUT: Duration = Duration::from_secs(2);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct PendingManualResize {
+    target_scale_percent: u16,
+    previous_configured_scale: Option<u16>,
+    recorded_at: Option<Duration>,
+}
+
 /// Minimum and maximum effective scale percentage when scaling with a tracked
 /// window, matching the overlay configuration contract.
 const MIN_EFFECTIVE_SCALE_PERCENT: f64 = 25.0;
@@ -71,12 +83,11 @@ pub(crate) struct WindowTracker {
     pending_offsets: VecDeque<(i32, i32)>,
     /// True while the overlay currently carries a `scale_with_window` size.
     scaled_by_tracking: bool,
-    /// Last observed configured `scale_percent` so manual slider changes
-    /// rebase `reference_target_size` to the current target window.
+    /// Last observed configured `scale_percent`.
     last_configured_scale_percent: Option<u16>,
     /// Manual right-button resize outcome awaiting config echo; rebases
     /// `reference_target_size` without a one-frame jump or hidden multiplier.
-    pending_manual_resize_scale: Option<u16>,
+    pending_manual_resize: Option<PendingManualResize>,
     pending_rebase_reference: bool,
     last_applied_overlay: Option<OverlayWindowBounds>,
     last_target_bounds: Option<TrackedWindowBounds>,
@@ -95,13 +106,20 @@ impl WindowTracker {
         self.pending_offsets.clear();
         self.scaled_by_tracking = false;
         self.last_configured_scale_percent = None;
-        self.pending_manual_resize_scale = None;
+        self.pending_manual_resize = None;
         self.pending_rebase_reference = false;
         self.last_applied_overlay = None;
         self.last_target_bounds = None;
         self.last_screens = None;
         self.last_overlay_dpi_milli = None;
         self.last_target_dpi_milli = None;
+    }
+
+    /// True while the overlay currently carries a `scale_with_window` size,
+    /// so platform sessions defer `scale_percent` resizes to `observe` and
+    /// avoid a double resize on the same tick.
+    pub(crate) fn is_scaled_by_tracking(&self) -> bool {
+        self.scaled_by_tracking
     }
 
     /// Record a completed manual right-button resize drag so the tracker
@@ -113,7 +131,11 @@ impl WindowTracker {
             .as_ref()
             .is_some_and(|settings| settings.scale_with_window)
         {
-            self.pending_manual_resize_scale = Some(new_scale_percent);
+            self.pending_manual_resize = Some(PendingManualResize {
+                target_scale_percent: new_scale_percent,
+                previous_configured_scale: self.last_configured_scale_percent,
+                recorded_at: None,
+            });
             self.pending_rebase_reference = true;
         }
     }
@@ -165,15 +187,19 @@ impl WindowTracker {
 
         let mut pending_restore_scale = false;
         if self.active_settings.as_ref() != Some(settings) {
-            let non_offset_match = self.active_settings.as_ref().is_some_and(|prev| {
+            let same_target_identity = self.active_settings.as_ref().is_some_and(|prev| {
                 prev.enabled == settings.enabled
                     && prev.target_window_id == settings.target_window_id
                     && prev.target_owner_name == settings.target_owner_name
                     && prev.target_window_title == settings.target_window_title
-                    && prev.anchor == settings.anchor
-                    && prev.scale_with_window == settings.scale_with_window
-                    && prev.hide_when_target_unavailable == settings.hide_when_target_unavailable
             });
+            let non_offset_match = same_target_identity
+                && self.active_settings.as_ref().is_some_and(|prev| {
+                    prev.anchor == settings.anchor
+                        && prev.scale_with_window == settings.scale_with_window
+                        && prev.hide_when_target_unavailable
+                            == settings.hide_when_target_unavailable
+                });
             if non_offset_match {
                 let prev = self.active_settings.as_ref().expect("checked above");
                 let echo_pos = self
@@ -201,6 +227,27 @@ impl WindowTracker {
                     self.last_applied_overlay = None;
                 }
                 self.active_settings = Some(settings.clone());
+            } else if same_target_identity {
+                let prev = self.active_settings.as_ref().expect("checked above");
+                let scale_mode_changed = prev.scale_with_window != settings.scale_with_window;
+                let offset_changed =
+                    prev.offset_x != settings.offset_x || prev.offset_y != settings.offset_y;
+                pending_restore_scale = self.scaled_by_tracking && !settings.scale_with_window;
+                self.active_settings = Some(settings.clone());
+                if offset_changed {
+                    self.drag_offset = (0, 0);
+                    self.pending_offsets.clear();
+                }
+                if scale_mode_changed {
+                    self.reference_target_size = None;
+                    self.pending_manual_resize = None;
+                    self.pending_rebase_reference = false;
+                }
+                self.last_applied_overlay = None;
+                self.last_target_bounds = None;
+                if pending_restore_scale {
+                    self.scaled_by_tracking = false;
+                }
             } else {
                 pending_restore_scale = self.scaled_by_tracking && !settings.scale_with_window;
                 self.active_settings = Some(settings.clone());
@@ -210,7 +257,7 @@ impl WindowTracker {
                 self.last_missing_scan_at = None;
                 self.reference_target_size = None;
                 self.last_configured_scale_percent = None;
-                self.pending_manual_resize_scale = None;
+                self.pending_manual_resize = None;
                 self.pending_rebase_reference = false;
                 self.last_applied_overlay = None;
                 self.last_target_bounds = None;
@@ -290,28 +337,36 @@ impl WindowTracker {
         let norm_target_w = (f64::from(target.bounds.width.max(1)) / target_dpi_scale).max(1.0);
         let norm_target_h = (f64::from(target.bounds.height.max(1)) / target_dpi_scale).max(1.0);
 
-        let effective_configured_scale =
-            if let Some(manual_scale) = self.pending_manual_resize_scale {
-                if configured_scale_percent == manual_scale {
-                    self.pending_manual_resize_scale = None;
-                }
-                manual_scale
-            } else {
+        let effective_configured_scale = if let Some(mut pending) = self.pending_manual_resize {
+            let recorded_at = *pending.recorded_at.get_or_insert(now);
+            if configured_scale_percent == pending.target_scale_percent {
+                self.pending_manual_resize = None;
                 configured_scale_percent
-            };
-        let scale_changed_manually = settings.scale_with_window
-            && self
-                .last_configured_scale_percent
-                .is_some_and(|prev| prev != effective_configured_scale);
-        if self.pending_rebase_reference || scale_changed_manually {
-            // Treat any user-chosen scale (right-click drag or settings slider)
-            // as the fresh 1:1 baseline for the current target window so no
-            // stale multiplier persists across display switches or clamps the
-            // user above the 25% minimum.
+            } else if pending
+                .previous_configured_scale
+                .is_some_and(|prev| configured_scale_percent != prev)
+                || now.saturating_sub(recorded_at) >= MANUAL_RESIZE_ECHO_TIMEOUT
+            {
+                // Either the user changed the scale slider to a different value
+                // before the manual resize echoed, or the resize publish timed
+                // out; discard the pending override and adopt the latest config.
+                self.pending_manual_resize = None;
+                configured_scale_percent
+            } else {
+                self.pending_manual_resize = Some(pending);
+                pending.target_scale_percent
+            }
+        } else {
+            configured_scale_percent
+        };
+        if self.pending_rebase_reference {
+            // Only an explicit right-button resize drag rebases the target
+            // reference size to 1:1. Settings slider adjustments preserve the
+            // current target ratio so scaling changes smoothly.
             self.reference_target_size = Some((norm_target_w, norm_target_h));
             self.pending_rebase_reference = false;
         }
-        self.last_configured_scale_percent = Some(effective_configured_scale);
+        self.last_configured_scale_percent = Some(configured_scale_percent);
 
         // Record the target window's initial DPI-normalized size when first
         // attaching so proportional scaling measures real resizes rather than
@@ -1490,6 +1545,254 @@ mod tests {
         assert_eq!(
             floor_rebased.bounds.map(|b| (b.width, b.height)),
             Some((64, 64))
+        );
+    }
+
+    #[test]
+    fn toggling_non_target_settings_preserves_reference_target_size() {
+        let mut tracker = WindowTracker::default();
+        let mut cfg = settings(WindowTrackingAnchor::BottomRight);
+        let screens = [screen(0, 0, 2560, 1440)];
+
+        // Attach at 800x600 (100% -> 200x150).
+        let _ = tracker.observe(
+            &cfg,
+            OverlayWindowBounds::new(0, 0, 200, 150),
+            (200, 150),
+            (200, 150),
+            100,
+            1000,
+            true,
+            &screens,
+            false,
+            Duration::ZERO,
+            |_, _, _| Some(target(100, 100, 800, 600, true)),
+        );
+        // Target doubles to 1600x1200 -> cat becomes 200% (400x300).
+        let doubled = tracker.observe(
+            &cfg,
+            OverlayWindowBounds::new(700, 550, 200, 150),
+            (200, 150),
+            (200, 150),
+            100,
+            1000,
+            true,
+            &screens,
+            false,
+            Duration::from_millis(16),
+            |_, _, _| Some(target(100, 100, 1600, 1200, true)),
+        );
+        assert_eq!(
+            doubled.bounds.map(|b| (b.width, b.height)),
+            Some((400, 300))
+        );
+        let applied = doubled.bounds.unwrap();
+        tracker.record_applied_bounds(applied);
+
+        // Toggle hide_when_target_unavailable: size must remain 400x300.
+        cfg.hide_when_target_unavailable = false;
+        let after_hide_toggle = tracker.observe(
+            &cfg,
+            applied,
+            (200, 150),
+            (200, 150),
+            100,
+            1000,
+            true,
+            &screens,
+            false,
+            Duration::from_millis(32),
+            |_, _, _| Some(target(100, 100, 1600, 1200, true)),
+        );
+        if let Some(bounds) = after_hide_toggle.bounds {
+            assert_eq!((bounds.width, bounds.height), (400, 300));
+            tracker.record_applied_bounds(bounds);
+        }
+
+        // Change anchor to TopLeft: position moves, size must remain 400x300.
+        cfg.anchor = WindowTrackingAnchor::TopLeft;
+        let after_anchor_change = tracker.observe(
+            &cfg,
+            applied,
+            (200, 150),
+            (200, 150),
+            100,
+            1000,
+            true,
+            &screens,
+            false,
+            Duration::from_millis(48),
+            |_, _, _| Some(target(100, 100, 1600, 1200, true)),
+        );
+        assert_eq!(
+            after_anchor_change.bounds,
+            Some(OverlayWindowBounds::new(100, 100, 400, 300))
+        );
+    }
+
+    #[test]
+    fn settings_scale_slider_preserves_reference_target_size() {
+        let mut tracker = WindowTracker::default();
+        let cfg = settings(WindowTrackingAnchor::BottomRight);
+        let screens = [screen(0, 0, 2560, 1440)];
+
+        // Attach at 800x600 (100% -> 200x150).
+        let _ = tracker.observe(
+            &cfg,
+            OverlayWindowBounds::new(0, 0, 200, 150),
+            (200, 150),
+            (200, 150),
+            100,
+            1000,
+            true,
+            &screens,
+            false,
+            Duration::ZERO,
+            |_, _, _| Some(target(100, 100, 800, 600, true)),
+        );
+        // Target doubles to 1600x1200 -> cat becomes 200% (400x300).
+        let doubled = tracker.observe(
+            &cfg,
+            OverlayWindowBounds::new(700, 550, 200, 150),
+            (200, 150),
+            (200, 150),
+            100,
+            1000,
+            true,
+            &screens,
+            false,
+            Duration::from_millis(16),
+            |_, _, _| Some(target(100, 100, 1600, 1200, true)),
+        );
+        let applied = doubled.bounds.unwrap();
+        assert_eq!((applied.width, applied.height), (400, 300));
+        tracker.record_applied_bounds(applied);
+
+        // User moves settings slider from 100% to 110% (NOT a right-button drag).
+        // Target ratio (2.0) must be preserved: base 200x150 * 110% * 2.0 = 440x330.
+        let after_slider = tracker.observe(
+            &cfg,
+            applied,
+            (200, 150),
+            (220, 165),
+            110,
+            1000,
+            true,
+            &screens,
+            false,
+            Duration::from_millis(32),
+            |_, _, _| Some(target(100, 100, 1600, 1200, true)),
+        );
+        assert_eq!(
+            after_slider.bounds.map(|b| (b.width, b.height)),
+            Some((440, 330))
+        );
+    }
+
+    #[test]
+    fn pending_manual_resize_is_dropped_when_config_changes_or_echo_times_out() {
+        let mut tracker = WindowTracker::default();
+        let cfg = settings(WindowTrackingAnchor::BottomRight);
+        let screens = [screen(0, 0, 2560, 1440)];
+
+        // Attach at 800x600, then double target to 1600x1200 (400x300).
+        let _ = tracker.observe(
+            &cfg,
+            OverlayWindowBounds::new(0, 0, 200, 150),
+            (200, 150),
+            (200, 150),
+            100,
+            1000,
+            true,
+            &screens,
+            false,
+            Duration::ZERO,
+            |_, _, _| Some(target(100, 100, 800, 600, true)),
+        );
+        let _ = tracker.observe(
+            &cfg,
+            OverlayWindowBounds::new(700, 550, 200, 150),
+            (200, 150),
+            (200, 150),
+            100,
+            1000,
+            true,
+            &screens,
+            false,
+            Duration::from_millis(16),
+            |_, _, _| Some(target(100, 100, 1600, 1200, true)),
+        );
+
+        // User right-click drags to 210% (420x315), rebasing reference to 1600x1200.
+        tracker.notify_manual_resize(210);
+        let _ = tracker.observe(
+            &cfg,
+            OverlayWindowBounds::new(1280, 985, 420, 315),
+            (200, 150),
+            (200, 150),
+            100,
+            1000,
+            true,
+            &screens,
+            false,
+            Duration::from_millis(32),
+            |_, _, _| Some(target(100, 100, 1600, 1200, true)),
+        );
+
+        // Before 210 echoes, user changes settings slider to 150%:
+        // pending 210 must be discarded immediately and 150% (300x225) applied.
+        let after_slider = tracker.observe(
+            &cfg,
+            OverlayWindowBounds::new(1280, 985, 420, 315),
+            (200, 150),
+            (300, 225),
+            150,
+            1000,
+            true,
+            &screens,
+            false,
+            Duration::from_millis(48),
+            |_, _, _| Some(target(100, 100, 1600, 1200, true)),
+        );
+        assert_eq!(
+            after_slider.bounds.map(|b| (b.width, b.height)),
+            Some((300, 225))
+        );
+
+        // Simulate publish failure: right-click drag to 240%, config stays at 150%
+        // past the echo timeout -> pending must expire and fall back to 150% (300x225).
+        tracker.notify_manual_resize(240);
+        let during_echo = tracker.observe(
+            &cfg,
+            OverlayWindowBounds::new(1220, 940, 480, 360),
+            (200, 150),
+            (300, 225),
+            150,
+            1000,
+            true,
+            &screens,
+            false,
+            Duration::from_secs(1),
+            |_, _, _| Some(target(100, 100, 1600, 1200, true)),
+        );
+        assert_eq!(during_echo.bounds, None);
+
+        let after_timeout = tracker.observe(
+            &cfg,
+            OverlayWindowBounds::new(1220, 940, 480, 360),
+            (200, 150),
+            (300, 225),
+            150,
+            1000,
+            true,
+            &screens,
+            false,
+            Duration::from_secs(4),
+            |_, _, _| Some(target(100, 100, 1600, 1200, true)),
+        );
+        assert_eq!(
+            after_timeout.bounds.map(|b| (b.width, b.height)),
+            Some((300, 225))
         );
     }
 }

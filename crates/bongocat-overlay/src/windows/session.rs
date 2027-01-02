@@ -445,7 +445,9 @@ impl ProductOverlaySession {
                         self.overlay.renderer.height as f32,
                     );
                 }
-                if next_options.scale_percent != self.options.scale_percent {
+                if next_options.scale_percent != self.options.scale_percent
+                    && !self.window_tracker.is_scaled_by_tracking()
+                {
                     let bounds = self
                         .overlay
                         .window
@@ -533,7 +535,14 @@ impl ProductOverlaySession {
             if let Some((offset_x, offset_y)) = update.persisted_offset
                 && let Some(sender) = &self.tracking_offset_sender
             {
-                let _ = sender.try_send(OverlayTrackingOffsetOutcome { offset_x, offset_y });
+                let tracking = &runtime_snapshot.window_tracking_settings;
+                let _ = sender.try_send(OverlayTrackingOffsetOutcome {
+                    offset_x,
+                    offset_y,
+                    target_window_id: tracking.target_window_id,
+                    target_owner_name: tracking.target_owner_name.clone(),
+                    target_window_title: tracking.target_window_title.clone(),
+                });
             }
             update
         } else {

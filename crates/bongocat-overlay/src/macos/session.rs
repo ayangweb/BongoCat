@@ -299,7 +299,9 @@ impl ProductOverlaySession {
                 })?;
                 self.refresh_right_button_monitor(mtm);
             } else {
-                if next_options.scale_percent != self.options.scale_percent {
+                if next_options.scale_percent != self.options.scale_percent
+                    && !self.window_tracker.is_scaled_by_tracking()
+                {
                     let bounds = self.window_bounds()?;
                     let bounds = if self.bounds_match_scale(bounds, next_options.scale_percent) {
                         bounds
@@ -389,7 +391,14 @@ impl ProductOverlaySession {
             if let Some((offset_x, offset_y)) = update.persisted_offset
                 && let Some(sender) = &self.tracking_offset_sender
             {
-                let _ = sender.try_send(OverlayTrackingOffsetOutcome { offset_x, offset_y });
+                let tracking = &runtime_snapshot.window_tracking_settings;
+                let _ = sender.try_send(OverlayTrackingOffsetOutcome {
+                    offset_x,
+                    offset_y,
+                    target_window_id: tracking.target_window_id,
+                    target_owner_name: tracking.target_owner_name.clone(),
+                    target_window_title: tracking.target_window_title.clone(),
+                });
             }
             update
         } else {
