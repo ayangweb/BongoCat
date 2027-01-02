@@ -372,3 +372,144 @@ fn raise_for_test(window: &OverlayWindow) {
         .unwrap();
     }
 }
+
+#[test]
+fn resolve_follow_insert_after_never_crosses_topmost_band() {
+    use crate::windows::window::{FollowInsertAfter, resolve_follow_insert_after};
+
+    // Normal target at top of normal band (prev is topmost): use BandTop (HWND_NOTOPMOST),
+    // never insert after the topmost sibling.
+    assert_eq!(
+        resolve_follow_insert_after(false, false, false, true, true),
+        Some(FollowInsertAfter::BandTop)
+    );
+    assert_eq!(
+        resolve_follow_insert_after(false, true, false, true, true),
+        Some(FollowInsertAfter::BandTop)
+    );
+    // Normal target covered by another normal window: insert directly above target.
+    assert_eq!(
+        resolve_follow_insert_after(false, false, false, true, false),
+        Some(FollowInsertAfter::AboveTarget)
+    );
+    // Already right above target in the matching band: no-op.
+    assert_eq!(
+        resolve_follow_insert_after(false, false, true, true, false),
+        None
+    );
+    assert_eq!(
+        resolve_follow_insert_after(true, true, true, true, true),
+        None
+    );
+    // Topmost target with non-topmost/missing prev: BandTop (HWND_TOPMOST).
+    assert_eq!(
+        resolve_follow_insert_after(true, false, false, false, false),
+        Some(FollowInsertAfter::BandTop)
+    );
+    // Topmost target covered by another topmost window: AboveTarget.
+    assert_eq!(
+        resolve_follow_insert_after(true, true, false, true, true),
+        Some(FollowInsertAfter::AboveTarget)
+    );
+}
+
+#[test]
+fn follow_window_level_keeps_normal_target_overlay_non_topmost() {
+    let canvas = CanvasInfo {
+        width: 2048.0,
+        height: 1188.0,
+        origin_x: 1024.0,
+        origin_y: 594.0,
+        pixels_per_unit: 1024.0,
+    };
+    let overlay = OverlayWindow::create(
+        OverlaySessionOptions {
+            always_on_top: true,
+            ..OverlaySessionOptions::default()
+        },
+        canvas,
+        None,
+        None,
+        None,
+    )
+    .expect("create overlay");
+    let target = OverlayWindow::create(
+        OverlaySessionOptions {
+            always_on_top: false,
+            ..OverlaySessionOptions::default()
+        },
+        canvas,
+        None,
+        None,
+        None,
+    )
+    .expect("create normal target");
+    let topmost_blocker = OverlayWindow::create(
+        OverlaySessionOptions {
+            always_on_top: true,
+            ..OverlaySessionOptions::default()
+        },
+        canvas,
+        None,
+        None,
+        None,
+    )
+    .expect("create topmost blocker");
+    let cover = OverlayWindow::create(
+        OverlaySessionOptions {
+            always_on_top: false,
+            ..OverlaySessionOptions::default()
+        },
+        canvas,
+        None,
+        None,
+        None,
+    )
+    .expect("create covering normal window");
+
+    overlay.show().unwrap();
+    target.show().unwrap();
+    topmost_blocker.show().unwrap();
+
+    // Put target at the top of the normal band so GW_HWNDPREV is topmost_blocker.
+    // SAFETY: test owns all live HWNDs on this thread.
+    unsafe {
+        SetWindowPos(
+            target.hwnd,
+            Some(HWND_NOTOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+        )
+        .unwrap();
+    }
+    overlay
+        .follow_window_level(target.hwnd.0 as usize as u64, 0)
+        .unwrap();
+    assert!(!overlay.is_topmost());
+    let prev = unsafe { GetWindow(target.hwnd, GW_HWNDPREV).ok() };
+    assert_eq!(prev, Some(overlay.hwnd));
+
+    // A normal window placed above the target must cover the overlay too.
+    cover.show().unwrap();
+    unsafe {
+        SetWindowPos(
+            cover.hwnd,
+            Some(HWND_NOTOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+        )
+        .unwrap();
+    }
+    overlay
+        .follow_window_level(target.hwnd.0 as usize as u64, 0)
+        .unwrap();
+    assert!(!overlay.is_topmost());
+    let prev = unsafe { GetWindow(target.hwnd, GW_HWNDPREV).ok() };
+    assert_eq!(prev, Some(overlay.hwnd));
+}

@@ -70,11 +70,27 @@ pub struct OverlayResizeOutcome {
     pub scale_percent: u16,
 }
 
+/// An updated window-tracking relative offset produced when the user drags the
+/// overlay while attached to a tracked window.
+///
+/// Carries the tracked target identity observed when the drag occurred so a
+/// debounced write cannot overwrite a different target selected in the
+/// meantime.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OverlayTrackingOffsetOutcome {
+    pub offset_x: i32,
+    pub offset_y: i32,
+    pub target_window_id: Option<u64>,
+    pub target_owner_name: Option<String>,
+    pub target_window_title: Option<String>,
+}
+
 /// Optional application-owned event handoffs consumed by the native overlay.
 /// They carry no overlay state and are never used to render or mutate config.
 pub struct OverlayInteractionSinks {
     pub context_menu_sender: Option<SyncSender<OverlayContextMenuRequest>>,
     pub resize_sender: Option<SyncSender<OverlayResizeOutcome>>,
+    pub tracking_offset_sender: Option<SyncSender<OverlayTrackingOffsetOutcome>>,
     /// The newest composed plugin layer, taken once per tick and drawn as the
     /// topmost layer. `None` disables plugin UI, which is what a build or a test
     /// with no plugin host looks like.
@@ -109,6 +125,7 @@ impl ProductOverlaySession {
             OverlayInteractionSinks {
                 context_menu_sender: None,
                 resize_sender: None,
+                tracking_offset_sender: None,
                 hud_consumer: None,
                 hud_interaction_sender: None,
                 hud_viewport_reporter: None,
@@ -175,6 +192,23 @@ impl ProductOverlaySession {
         #[cfg(target_os = "windows")]
         {
             self.inner.tick()
+        }
+    }
+
+    /// Record a completed manual right-button resize drag so window tracking
+    /// rebases its target reference size instead of multiplying a stale ratio.
+    pub fn notify_manual_resize(&mut self, new_scale_percent: u16) {
+        #[cfg(target_os = "macos")]
+        {
+            self.inner
+                .window_tracker
+                .notify_manual_resize(new_scale_percent);
+        }
+        #[cfg(target_os = "windows")]
+        {
+            self.inner
+                .window_tracker
+                .notify_manual_resize(new_scale_percent);
         }
     }
 

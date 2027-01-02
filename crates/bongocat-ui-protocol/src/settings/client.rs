@@ -109,6 +109,35 @@ impl SettingsClient {
             .map_err(|_| SettingsError::new(SettingsErrorCode::ServiceUnavailable))?
     }
 
+    pub async fn list_trackable_windows(
+        &self,
+    ) -> Result<Vec<SettingsTrackableWindow>, SettingsError> {
+        let (reply, receiver) = async_channel::bounded(1);
+        self.commands
+            .send(SettingsCommand::ListTrackableWindows {
+                reply: SettingsReply(reply),
+            })
+            .await
+            .map_err(|_| SettingsError::new(SettingsErrorCode::ServiceUnavailable))?;
+        receiver
+            .recv()
+            .await
+            .map_err(|_| SettingsError::new(SettingsErrorCode::ServiceUnavailable))?
+    }
+
+    pub async fn set_window_tracking(
+        &self,
+        expected_config_revision: u64,
+        settings: SettingsWindowTracking,
+    ) -> Result<SettingsSnapshot, SettingsError> {
+        self.request(|reply| SettingsCommand::SetWindowTracking {
+            expected_config_revision,
+            settings,
+            reply,
+        })
+        .await
+    }
+
     pub async fn set_overlay_visible(
         &self,
         expected_config_revision: u64,
@@ -1063,7 +1092,7 @@ impl SettingsClient {
     pub(crate) fn prepare_model_import(&self) -> Result<PreparedModelImport, SettingsError> {
         let operation_id = self
             .next_operation_id
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
                 next.checked_add(1)
             })
             .map(SettingsOperationId)

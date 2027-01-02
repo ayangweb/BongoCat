@@ -68,6 +68,7 @@ fn hover_hide_hit_tests_the_pointer_position_rather_than_the_model_position() {
         retry_backoff: FrameRetryBackoff::default(),
         context_menu_sender: None,
         resize_sender: None,
+        tracking_offset_sender: None,
         hud_consumer: None,
         hud_interaction_sender: None,
         hud_viewport_reporter: None,
@@ -75,6 +76,9 @@ fn hover_hide_hit_tests_the_pointer_position_rather_than_the_model_position() {
         hover: PointerHoverHide::default(),
         idle: IdleHide::default(),
         placement: OverlayPlacementConstraint::default(),
+        window_tracker: WindowTracker::default(),
+        followed_window_level: None,
+        last_window_level_sync_at: None,
         session_started: Instant::now(),
     };
 
@@ -189,6 +193,7 @@ fn window_mode_numeric_scale_uses_model_size_instead_of_saved_geometry() {
         retry_backoff: FrameRetryBackoff::default(),
         context_menu_sender: None,
         resize_sender: None,
+        tracking_offset_sender: None,
         hud_consumer: None,
         hud_interaction_sender: None,
         hud_viewport_reporter: None,
@@ -196,6 +201,9 @@ fn window_mode_numeric_scale_uses_model_size_instead_of_saved_geometry() {
         hover: PointerHoverHide::default(),
         idle: IdleHide::default(),
         placement: OverlayPlacementConstraint::default(),
+        window_tracker: WindowTracker::default(),
+        followed_window_level: None,
+        last_window_level_sync_at: None,
         session_started: Instant::now(),
     };
     for (window_mode, scale_percent, minimized) in [

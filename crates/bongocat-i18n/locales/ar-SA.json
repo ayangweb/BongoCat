@@ -331,7 +331,8 @@
       "dock_icon_update_failed": "تعذّر تحديث أيقونة Dock.",
       "window_hide_failed": "تعذّر إخفاء نافذة الإعدادات",
       "window_layout_save_failed": "تعذّر حفظ تخطيط النافذة",
-      "application_shutdown_failed": "تعذّر إغلاق BongoCat بالكامل"
+      "application_shutdown_failed": "تعذّر إغلاق BongoCat بالكامل",
+      "tracked_window_unavailable": "النافذة المحددة لم تعد متاحة. أعد فتح قائمة النوافذ لاختيار نافذة أخرى."
     }
   },
   "settings": {
@@ -419,6 +420,35 @@
       },
       "maximum_fps": {
         "label": "أقصى عدد إطارات في الثانية"
+      },
+      "window_tracking": {
+        "title": "تتبع النافذة",
+        "enabled": {
+          "label": "تتبع نافذة محددة",
+          "description": "إرفاق القطة بنافذة محددة لتتحرك ويتغير حجمها وتختفي معها كأداة مدمجة."
+        },
+        "target": {
+          "label": "النافذة المستهدفة",
+          "none": "لا شيء",
+          "refresh": "تحديث قائمة النوافذ"
+        },
+        "anchor": {
+          "label": "موضع التثبيت",
+          "options": {
+            "top_left": "أعلى اليسار",
+            "top_center": "أعلى المنتصف",
+            "top_right": "أعلى اليمين",
+            "bottom_left": "أسفل اليسار",
+            "bottom_center": "أسفل المنتصف",
+            "bottom_right": "أسفل اليمين"
+          }
+        },
+        "scale_with_window": {
+          "label": "تغيير الحجم مع النافذة المستهدفة"
+        },
+        "hide_when_unavailable": {
+          "label": "الإخفاء عند تصغير النافذة المستهدفة أو إغلاقها"
+        }
       }
     },
     "models": {

@@ -34,8 +34,8 @@ use crate::{
     FrameTimingCollector, MAXIMUM_CORNER_RADIUS_PERCENT, OverlayContextMenuRequest, OverlayError,
     OverlayInteractionSinks, OverlayPluginInteraction, OverlayPluginLayer, OverlayPluginTargets,
     OverlayPresentationState, OverlayResizeOutcome, OverlayScreenBounds, OverlaySessionOptions,
-    OverlayTickOutcome, OverlayWindowBounds, PreviewReport, ProductOverlayReport, blend_factors,
-    corner_radius_uniform,
+    OverlayTickOutcome, OverlayTrackingOffsetOutcome, OverlayWindowBounds, PreviewReport,
+    ProductOverlayReport, blend_factors, corner_radius_uniform,
     cover::{
         COVER_CAPTURE_FRAMES, COVER_CAPTURE_SCALE_PERCENT, COVER_CAPTURE_TIMEOUT, CapturedFrame,
     },
@@ -46,12 +46,14 @@ use crate::{
     placement::{OverlayPlacementConstraint, bounds_inside_screens, correction_for_screens},
     resize_drag::{ResizeBase, ResizeDrag, ResizeOutcome},
     validate_frame_smoke, validate_model_generation_advance,
+    window_tracking::{WindowTracker, WindowTrackingUpdate},
 };
 use block2::RcBlock;
 use bongocat_input::PressedModifiers;
 use bongocat_model::{CommittedModel, ModelId, ModelPackageLimits, PresetModelCatalog};
 use bongocat_platform::{
     MacInputService, PlatformInputDiagnostics, PlatformInputError, PlatformInputServiceStatus,
+    query_tracked_window,
 };
 use bongocat_render::{
     BlendMode, CanvasInfo, DrawableId, KeyAssetId, KeyOverlay, ModelBounds, ModelCommitErrorCode,
@@ -84,7 +86,8 @@ use objc2::{
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSColor, NSEvent,
     NSEventMask, NSNormalWindowLevel, NSPanel, NSScreen, NSStatusWindowLevel, NSView,
-    NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowLevel, NSWindowStyleMask,
+    NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowLevel, NSWindowOrderingMode,
+    NSWindowStyleMask,
 };
 use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSError, NSPoint, NSRect, NSSize, ns_string};
 use objc2_quartz_core::CAMetalLayer as ObjcMetalLayer;

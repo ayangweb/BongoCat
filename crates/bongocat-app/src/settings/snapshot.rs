@@ -257,6 +257,7 @@ pub(super) fn snapshot(
             hide_on_idle_delay_seconds: runtime.overlay_settings.hide_on_idle_delay_seconds,
             keep_inside_screen: runtime.overlay_settings.keep_inside_screen,
         },
+        window_tracking: settings_window_tracking_from_runtime(&runtime.window_tracking_settings),
         motion_audio_enabled: runtime.motion_audio_enabled,
         command_shortcuts_enabled: application.config().shortcuts.commands_enabled,
         behavior_shortcuts_enabled: application.config().shortcuts.model_behaviors_enabled,

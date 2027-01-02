@@ -172,6 +172,7 @@ pub(crate) mod tests {
                 bongocat_config::DEFAULT_CHECK_FOR_UPDATES_INTERVAL_HOURS,
             overlay_visible,
             overlay: SettingsOverlay::default(),
+            window_tracking: SettingsWindowTracking::default(),
             motion_audio_enabled,
             command_shortcuts_enabled: true,
             behavior_shortcuts_enabled: true,

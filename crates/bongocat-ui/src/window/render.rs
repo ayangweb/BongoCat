@@ -354,6 +354,8 @@ impl Render for SettingsView {
         // behavior live with the model instead of being split across pages.
         let model_window_behavior_keywords = SettingsNavigationPage::ModelWindow
             .search_keywords(language, ["settings.overlay.behavior.title"]);
+        let window_tracking_keywords = SettingsNavigationPage::ModelWindow
+            .search_keywords(language, ["settings.overlay.window_tracking.title"]);
         let model_window_appearance_keywords = SettingsNavigationPage::ModelWindow
             .search_keywords(language, ["settings.overlay.appearance.title"]);
         let model_window_performance_keywords = SettingsNavigationPage::ModelWindow
@@ -618,6 +620,210 @@ impl Render for SettingsView {
                     hold_modifier_row(&view_entity, language, pet_controls_disabled),
                 ],
                         &model_window_behavior_keywords,
+                    )),
+                SettingGroup::new()
+                    .title(bongocat_i18n::text(
+                        language.catalog_locale(),
+                        "settings.overlay.window_tracking.title",
+                    ))
+                    .items(with_search_keywords(
+                        {
+                            let tracking_enabled = self
+                                .snapshot
+                                .as_ref()
+                                .is_some_and(|s| s.window_tracking.enabled);
+                            let tracking_controls_disabled = !tracking_enabled || pet_controls_disabled;
+                            vec![
+                                SettingItem::new(
+                                    bongocat_i18n::text(
+                                        language.catalog_locale(),
+                                        "settings.overlay.window_tracking.enabled.label",
+                                    ),
+                                    SettingField::switch(
+                                        {
+                                            let view = view_entity.clone();
+                                            move |app| {
+                                                view.read(app)
+                                                    .snapshot
+                                                    .as_ref()
+                                                    .is_some_and(|s| s.window_tracking.enabled)
+                                            }
+                                        },
+                                        {
+                                            let view = view_entity.clone();
+                                            move |value, app| {
+                                                view.update(app, |view, cx| {
+                                                    if value && view.trackable_windows.is_empty() {
+                                                        view.refresh_trackable_windows(cx);
+                                                    }
+                                                    if let Some(snapshot) = view.snapshot.as_ref() {
+                                                        let mut settings =
+                                                            snapshot.window_tracking.clone();
+                                                        settings.enabled = value;
+                                                        view.set_window_tracking(settings, cx);
+                                                    }
+                                                });
+                                            }
+                                        },
+                                    ),
+                                )
+                                .description(bongocat_i18n::text(
+                                    language.catalog_locale(),
+                                    "settings.overlay.window_tracking.enabled.description",
+                                ))
+                                .disabled(pet_controls_disabled),
+                                SettingItem::new(
+                                    bongocat_i18n::text(
+                                        language.catalog_locale(),
+                                        "settings.overlay.window_tracking.target.label",
+                                    ),
+                                    SettingField::element({
+                                        let view = view_entity.clone();
+                                        move |options: &RenderOptions,
+                                              window: &mut Window,
+                                              app: &mut App| {
+                                            let state = view
+                                                .read(app)
+                                                .window_tracking_target_select
+                                                .clone();
+                                            let refresh_tooltip = bongocat_i18n::text(
+                                                language.catalog_locale(),
+                                                "settings.overlay.window_tracking.target.refresh",
+                                            );
+                                            let labels: Vec<SharedString> = {
+                                                let v = view.read(app);
+                                                let configured = v
+                                                    .snapshot
+                                                    .as_ref()
+                                                    .map(|s| s.window_tracking.clone())
+                                                    .unwrap_or_default();
+                                                window_tracking_target_options(
+                                                    &v.trackable_windows,
+                                                    &configured,
+                                                    language,
+                                                )
+                                                .into_iter()
+                                                .map(|item| item.title())
+                                                .collect()
+                                            };
+                                            let refresh_view = view.clone();
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_2()
+                                                .child(
+                                                    Select::new(&state)
+                                                        .menu_width(
+                                                            dropdown_menu_width(window, labels)
+                                                                .min(px(360.)),
+                                                        )
+                                                        .disabled(options.is_disabled()),
+                                                )
+                                                .child(
+                                                    Button::new("refresh-trackable-windows")
+                                                        .icon(gpui_kit::assets::IconName::RefreshCw)
+                                                        .tooltip(refresh_tooltip)
+                                                        .disabled(options.is_disabled())
+                                                        .on_click(move |_, _, cx| {
+                                                            refresh_view.update(cx, |view, cx| {
+                                                                view.refresh_trackable_windows(cx);
+                                                            });
+                                                        }),
+                                                )
+                                                .into_any_element()
+                                        }
+                                    }),
+                                )
+                                .disabled(tracking_controls_disabled),
+                                SettingItem::new(
+                                    bongocat_i18n::text(
+                                        language.catalog_locale(),
+                                        "settings.overlay.window_tracking.anchor.label",
+                                    ),
+                                    SettingField::element({
+                                        let view = view_entity.clone();
+                                        move |options: &RenderOptions,
+                                              window: &mut Window,
+                                              app: &mut App| {
+                                            let state = view
+                                                .read(app)
+                                                .window_tracking_anchor_select
+                                                .clone();
+                                            Select::new(&state)
+                                                .menu_width(dropdown_menu_width(
+                                                    window,
+                                                    window_tracking_anchor_options(language),
+                                                ))
+                                                .disabled(options.is_disabled())
+                                                .into_any_element()
+                                        }
+                                    }),
+                                )
+                                .disabled(tracking_controls_disabled),
+                                SettingItem::new(
+                                    bongocat_i18n::text(
+                                        language.catalog_locale(),
+                                        "settings.overlay.window_tracking.scale_with_window.label",
+                                    ),
+                                    SettingField::switch(
+                                        {
+                                            let view = view_entity.clone();
+                                            move |app| {
+                                                view.read(app).snapshot.as_ref().is_some_and(|s| {
+                                                    s.window_tracking.scale_with_window
+                                                })
+                                            }
+                                        },
+                                        {
+                                            let view = view_entity.clone();
+                                            move |value, app| {
+                                                view.update(app, |view, cx| {
+                                                    if let Some(snapshot) = view.snapshot.as_ref() {
+                                                        let mut settings =
+                                                            snapshot.window_tracking.clone();
+                                                        settings.scale_with_window = value;
+                                                        view.set_window_tracking(settings, cx);
+                                                    }
+                                                });
+                                            }
+                                        },
+                                    ),
+                                )
+                                .disabled(tracking_controls_disabled),
+                                SettingItem::new(
+                                    bongocat_i18n::text(
+                                        language.catalog_locale(),
+                                        "settings.overlay.window_tracking.hide_when_unavailable.label",
+                                    ),
+                                    SettingField::switch(
+                                        {
+                                            let view = view_entity.clone();
+                                            move |app| {
+                                                view.read(app).snapshot.as_ref().is_some_and(|s| {
+                                                    s.window_tracking.hide_when_target_unavailable
+                                                })
+                                            }
+                                        },
+                                        {
+                                            let view = view_entity.clone();
+                                            move |value, app| {
+                                                view.update(app, |view, cx| {
+                                                    if let Some(snapshot) = view.snapshot.as_ref() {
+                                                        let mut settings =
+                                                            snapshot.window_tracking.clone();
+                                                        settings.hide_when_target_unavailable =
+                                                            value;
+                                                        view.set_window_tracking(settings, cx);
+                                                    }
+                                                });
+                                            }
+                                        },
+                                    ),
+                                )
+                                .disabled(tracking_controls_disabled),
+                            ]
+                        },
+                        &window_tracking_keywords,
                     )),
                 SettingGroup::new()
                     .title(bongocat_i18n::text(

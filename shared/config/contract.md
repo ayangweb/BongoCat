@@ -61,6 +61,14 @@ updates
 | `overlay`     | `hide_on_idle`                        | 长时间无操作时淡出内容并临时穿透，默认 `false` |
 | `overlay`     | `hide_on_idle_delay_seconds`          | 无操作隐藏前的等待秒数，`[0, 600]`，默认 `10` |
 | `overlay`     | `keep_inside_screen`                  | 保持在所有屏幕范围内，允许覆盖任务栏等区域 |
+| `overlay`     | `window_tracking.enabled`             | 是否启用指定窗口跟随，默认 `false`（ADR-0101） |
+| `overlay`     | `window_tracking.target_owner_name`   | 跟随目标应用名，最大 256 字节，默认 `null`；用于重启/重开回连 |
+| `overlay`     | `window_tracking.target_window_title` | 跟随目标窗口标题，最大 512 字节，默认 `null`；用于区分同应用多窗口 |
+| `overlay`     | `window_tracking.anchor`              | 锚点：`top_left`、`top_center`、`top_right`、`bottom_left`、`bottom_center`、`bottom_right`（默认） |
+| `overlay`     | `window_tracking.offset_x`            | 相对锚点的水平偏移（逻辑像素；Windows 按 96-DPI 归一化），`[-4000, 4000]`，默认 `0` |
+| `overlay`     | `window_tracking.offset_y`            | 相对锚点的垂直偏移（逻辑像素；Windows 按 96-DPI 归一化），`[-4000, 4000]`，默认 `0` |
+| `overlay`     | `window_tracking.scale_with_window`   | 随目标窗口等比缩放模型窗口，默认 `true` |
+| `overlay`     | `window_tracking.hide_when_target_unavailable` | 目标最小化/隐藏/关闭时自动隐藏模型窗口，默认 `true` |
 | `input`       | `gamepad.stick_dead_zone`             | 左/右摇杆死区，`[0, 1)`                |
 | `input`       | `gamepad.trigger_dead_zone`           | 扳机死区，`[0, 1)`                     |
 | `input`       | `mouse.force_move`                    | 按相对位移累计指针位置，而不是读绝对光标位置；默认 `false` |

@@ -390,6 +390,63 @@ impl OverlayWindow {
         Ok(())
     }
 
+    /// Match the tracked window's topmost band and place the overlay directly
+    /// above it in the z-order so any window covering the target also covers
+    /// the overlay.
+    ///
+    /// When the target sits at the top of the normal band, `GW_HWNDPREV`
+    /// returns a topmost window (such as the taskbar). Passing a topmost HWND
+    /// as `hWndInsertAfter` would promote a normal window into the topmost
+    /// band, so we only insert after a sibling inside the target's own band
+    /// and otherwise use `HWND_TOPMOST` / `HWND_NOTOPMOST`.
+    pub(crate) fn follow_window_level(
+        &self,
+        target_window_id: u64,
+        target_level: i32,
+    ) -> Result<(), OverlayError> {
+        self.assert_owner_thread();
+        if target_window_id == 0 {
+            return Ok(());
+        }
+        let target_hwnd = HWND(target_window_id as usize as *mut core::ffi::c_void);
+        // SAFETY: `IsWindow` validates `target_hwnd`, and `self.hwnd` is live
+        // on its owner thread.
+        unsafe {
+            if !IsWindow(Some(target_hwnd)).as_bool() || !IsWindowVisible(self.hwnd).as_bool() {
+                return Ok(());
+            }
+            let target_topmost = target_level > 0;
+            let self_topmost = self.is_topmost();
+            let above_target = GetWindow(target_hwnd, GW_HWNDPREV)
+                .ok()
+                .filter(|prev| !prev.0.is_null());
+            let above_is_self = above_target == Some(self.hwnd);
+            let above_is_topmost = above_target.is_some_and(hwnd_is_topmost);
+            let Some(plan) = resolve_follow_insert_after(
+                target_topmost,
+                self_topmost,
+                above_is_self,
+                above_target.is_some(),
+                above_is_topmost,
+            ) else {
+                return Ok(());
+            };
+            let band_hwnd = if target_topmost {
+                HWND_TOPMOST
+            } else {
+                HWND_NOTOPMOST
+            };
+            let insert_after = match plan {
+                FollowInsertAfter::BandTop => band_hwnd,
+                FollowInsertAfter::AboveTarget => above_target.expect("checked Some above"),
+            };
+            if self_topmost != target_topmost && plan == FollowInsertAfter::AboveTarget {
+                self.apply_z_order(band_hwnd)?;
+            }
+            self.apply_z_order(insert_after)
+        }
+    }
+
     /// Whether the window is currently a member of the topmost band.
     pub(crate) fn is_topmost(&self) -> bool {
         self.assert_owner_thread();
@@ -531,6 +588,35 @@ impl OverlayWindow {
         }
         Ok(())
     }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum FollowInsertAfter {
+    BandTop,
+    AboveTarget,
+}
+
+pub(super) fn resolve_follow_insert_after(
+    target_topmost: bool,
+    self_topmost: bool,
+    above_is_self: bool,
+    has_above: bool,
+    above_is_topmost: bool,
+) -> Option<FollowInsertAfter> {
+    if above_is_self && self_topmost == target_topmost {
+        return None;
+    }
+    if has_above && !above_is_self && above_is_topmost == target_topmost {
+        Some(FollowInsertAfter::AboveTarget)
+    } else {
+        Some(FollowInsertAfter::BandTop)
+    }
+}
+
+fn hwnd_is_topmost(hwnd: HWND) -> bool {
+    // SAFETY: only reads extended style bits on a live HWND returned by Win32.
+    let style = WINDOW_EX_STYLE(unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32);
+    style.contains(WS_EX_TOPMOST)
 }
 
 pub(super) fn window_is_above(candidate: HWND, model: HWND) -> bool {

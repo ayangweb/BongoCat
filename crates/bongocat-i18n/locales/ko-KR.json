@@ -331,7 +331,8 @@
       "dock_icon_update_failed": "Dock 아이콘을 변경할 수 없습니다.",
       "window_hide_failed": "설정 창을 숨길 수 없습니다",
       "window_layout_save_failed": "창 배치를 저장할 수 없습니다",
-      "application_shutdown_failed": "BongoCat을 완전히 종료할 수 없습니다"
+      "application_shutdown_failed": "BongoCat을 완전히 종료할 수 없습니다",
+      "tracked_window_unavailable": "선택한 창을 더 이상 사용할 수 없습니다. 창 목록을 다시 열어 다른 창을 선택하세요."
     }
   },
   "settings": {
@@ -419,6 +420,35 @@
       },
       "maximum_fps": {
         "label": "최대 FPS"
+      },
+      "window_tracking": {
+        "title": "창 추적",
+        "enabled": {
+          "label": "특정 창 따라다니기",
+          "description": "고양이를 특정 창에 부착해 창의 이동, 크기 조절 및 숨김에 따라 함께 움직입니다."
+        },
+        "target": {
+          "label": "대상 창",
+          "none": "없음",
+          "refresh": "창 목록 새로 고침"
+        },
+        "anchor": {
+          "label": "고정 위치",
+          "options": {
+            "top_left": "왼쪽 위",
+            "top_center": "위쪽 가운데",
+            "top_right": "오른쪽 위",
+            "bottom_left": "왼쪽 아래",
+            "bottom_center": "아래쪽 가운데",
+            "bottom_right": "오른쪽 아래"
+          }
+        },
+        "scale_with_window": {
+          "label": "대상 창 크기에 맞춰 확대/축소"
+        },
+        "hide_when_unavailable": {
+          "label": "대상 창이 최소화되거나 닫히면 숨기기"
+        }
       }
     },
     "models": {

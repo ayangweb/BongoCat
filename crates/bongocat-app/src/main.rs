@@ -50,7 +50,8 @@ use bongocat_app::{
 use bongocat_live2d::CoreLogHandle;
 use bongocat_overlay::{
     OverlayContextMenuRequest, OverlayInteractionSinks, OverlayResizeOutcome,
-    OverlaySessionOptions, OverlayWindowBounds, ProductOverlaySession,
+    OverlaySessionOptions, OverlayTrackingOffsetOutcome, OverlayWindowBounds,
+    ProductOverlaySession,
 };
 use bongocat_platform::GlobalShortcutService;
 #[cfg(target_os = "windows")]
@@ -93,7 +94,7 @@ use taskbar_settle::{
 
 use gamepad_observer::GamepadConnectionObserver;
 use model_cover::{COVER_CAPTURE_POLL_INTERVAL_MS, capture_model_cover_without_blocking};
-use overlay_placement::OverlayPlacementDebouncer;
+use overlay_placement::{OverlayPlacementDebouncer, WindowTrackingOffsetDebouncer};
 use preset_root::preset_root;
 #[cfg(target_os = "macos")]
 use product_icons::ProductDockIcon;
@@ -120,8 +121,9 @@ use product_windows::{
 };
 use product_windows::{
     ensure_settings_window, handle_shortcut_toggle_settings, open_update_window_and_check,
-    product_overlay_state, publish_overlay_scale, published_update_phase, request_update_check,
-    show_update_window, update_settings_window, update_window_is_open,
+    product_overlay_state, publish_overlay_scale, publish_window_tracking_offset,
+    published_update_phase, request_update_check, show_update_window, update_settings_window,
+    update_window_is_open,
 };
 #[cfg(target_os = "windows")]
 use smoke_status::write_smoke_marker;
@@ -463,6 +465,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // queue only has to hold the latest one: a drag is a single gesture, and a
     // second drag cannot start before the first has been released.
     let (resize_sender, resize_receiver) = std::sync::mpsc::sync_channel::<OverlayResizeOutcome>(1);
+    let (tracking_offset_sender, tracking_offset_receiver) =
+        std::sync::mpsc::sync_channel::<OverlayTrackingOffsetOutcome>(1);
     let (status_icon_sender, status_icon_receiver) = std::sync::mpsc::sync_channel(4);
     let status_icon = Arc::new(ProductStatusIcon {
         sender: status_icon_sender,
@@ -551,6 +555,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             OverlayInteractionSinks {
                 context_menu_sender: Some(context_menu_sender),
                 resize_sender: Some(resize_sender),
+                tracking_offset_sender: Some(tracking_offset_sender),
                 hud_consumer: plugin_overlay_handles
                     .as_ref()
                     .map(|handles| handles.hud_consumer.clone()),
@@ -1102,7 +1107,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     SystemMenuAction::ToggleOverlayVisibility
                     | SystemMenuAction::ToggleClickThrough
                     | SystemMenuAction::ToggleAlwaysOnTop
-                    | SystemMenuAction::ToggleHideOnPointerHover => {
+                    | SystemMenuAction::ToggleHideOnPointerHover
+                    | SystemMenuAction::SelectTrackedWindow(_)
+                    | SystemMenuAction::ToggleWindowTrackingScaleWithWindow
+                    | SystemMenuAction::ToggleWindowTrackingHideWhenUnavailable => {
                         let client = cx.update(|cx| {
                             cx.try_global::<ProductCoordinator>()
                                 .and_then(|coordinator| coordinator.settings_service.as_ref())
@@ -1129,6 +1137,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     Ok(true) => {}
                     Ok(false) => break,
                     Err(error) => {
+                        if matches!(action, SystemMenuAction::SelectTrackedWindow(Some(_))) {
+                            let settings_window = cx.update(|cx| {
+                                cx.try_global::<ProductCoordinator>()
+                                    .and_then(|coordinator| coordinator.settings_window.clone())
+                            });
+                            if let Some(settings_window) = settings_window {
+                                let _ = settings_window.update(cx, |view, _, cx| {
+                                    view.report_service_error(
+                                        SettingsError::new(
+                                            SettingsErrorCode::TrackedWindowUnavailable,
+                                        ),
+                                        cx,
+                                    );
+                                });
+                            }
+                        }
                         record_failure(&system_menu_failures, error);
                         if let Err(error) =
                             refresh_system_menu_presentation(&system_menu_action_client, cx).await
@@ -1201,6 +1225,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut shutdown_flush_started = false;
             let mut last_overlay_bounds = None;
             let mut overlay_placement_debouncer = OverlayPlacementDebouncer::default();
+            let mut window_tracking_offset_debouncer = WindowTrackingOffsetDebouncer::default();
             let mut gamepad_connections = GamepadConnectionObserver::default();
             let mut retry_delay = None;
             #[cfg(target_os = "macos")]
@@ -1238,6 +1263,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 let context_menu_requested = context_menu_receiver.try_recv().is_ok();
                 let resize_outcome = resize_receiver.try_recv().ok();
+                let mut tracking_offset_outcome = None;
+                while let Ok(outcome) = tracking_offset_receiver.try_recv() {
+                    tracking_offset_outcome = Some(outcome);
+                }
                 #[cfg(target_os = "macos")]
                 let (keep_running, next_retry_delay) = cx.update(|cx| {
                     if !cx.has_global::<ProductCoordinator>() {
@@ -1249,13 +1278,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         if !coordinator.frame_source_running {
                             return (false, None);
                         }
-                        let result = coordinator
+                        let overlay = coordinator
                             .overlay
                             .as_mut()
-                            .expect("product overlay owner is present")
-                            .tick();
+                            .expect("product overlay owner is present");
+                        if let Some(outcome) = resize_outcome {
+                            overlay.notify_manual_resize(outcome.scale_percent);
+                        }
+                        let result = overlay.tick();
                         if context_menu_requested
-                            && let Some(menu) = coordinator.system_menu.as_ref()
+                            && let Some(menu) = coordinator.system_menu.as_mut()
                             && let Some(overlay) = coordinator.overlay.as_ref()
                             && let Err(error) = menu.show_context_menu_for_window(overlay)
                         {
@@ -1356,6 +1388,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let overlay = overlay
                         .as_mut()
                         .expect("product overlay owner is present while the frame source runs");
+                    if let Some(outcome) = resize_outcome {
+                        overlay.notify_manual_resize(outcome.scale_percent);
+                    }
                     let result = overlay.tick();
                     if result.is_ok()
                         && let Ok(bounds) = overlay.window_bounds()
@@ -1402,25 +1437,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         return false;
                     }
                     handle_shortcut_toggle_settings(cx);
-                    if context_menu_requested
-                        && let Some(coordinator) = cx.try_global::<ProductCoordinator>()
-                        && let Some(menu) = coordinator.system_menu.as_ref()
-                    {
-                        let result = coordinator
-                            .overlay
-                            .borrow()
-                            .as_ref()
-                            .ok_or(bongocat_platform::SystemMenuError::WindowHandleUnavailable)
-                            .and_then(|overlay| menu.show_context_menu_for_window(overlay));
-                        if let Err(error) = result {
-                            frame_application_log.record(
-                                ApplicationLogEvent::new(ApplicationLogCode::ServiceFailed)
-                                    .with_context(ApplicationLogContext::Service("system_menu"))
-                                    .with_context(ApplicationLogContext::Reason(
-                                        "context_menu_failed",
-                                    )),
-                            );
-                            record_failure(&coordinator.failures, error.to_string());
+                    if context_menu_requested && cx.has_global::<ProductCoordinator>() {
+                        let coordinator = cx.global_mut::<ProductCoordinator>();
+                        if let Some(menu) = coordinator.system_menu.as_mut() {
+                            let result = coordinator
+                                .overlay
+                                .borrow()
+                                .as_ref()
+                                .ok_or(bongocat_platform::SystemMenuError::WindowHandleUnavailable)
+                                .and_then(|overlay| menu.show_context_menu_for_window(overlay));
+                            if let Err(error) = result {
+                                frame_application_log.record(
+                                    ApplicationLogEvent::new(ApplicationLogCode::ServiceFailed)
+                                        .with_context(ApplicationLogContext::Service("system_menu"))
+                                        .with_context(ApplicationLogContext::Reason(
+                                            "context_menu_failed",
+                                        )),
+                                );
+                                record_failure(&coordinator.failures, error.to_string());
+                            }
                         }
                     }
                     let (failure, failures, settings_window) = {
@@ -1500,9 +1535,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 // A right-button resize drag reports the scale it settled on
                 // after it has already resized the window, so this only brings
-                // the stored configuration to the same number.
+                // the stored configuration to the same number. The overlay has
+                // already rebased `reference_target_size` to the current target
+                // window so no stale `scale_with_window` ratio is applied.
                 if let Some(outcome) = resize_outcome {
                     publish_overlay_scale(&frame_settings_client, outcome.scale_percent).await;
+                }
+                let now = Instant::now();
+                if let Some(outcome) = tracking_offset_outcome {
+                    window_tracking_offset_debouncer.observe(outcome, now);
+                }
+                if let Some(outcome) = window_tracking_offset_debouncer.take_due(now) {
+                    publish_window_tracking_offset(&frame_settings_client, outcome).await;
                 }
                 // Gamepad connectivity is a product behaviour the settings
                 // service owns, so the frame source only reports the transition.
@@ -1534,6 +1578,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if sent {
                     overlay_placement_debouncer.mark_sent(bounds);
                 }
+            }
+            if let Some(outcome) = window_tracking_offset_debouncer.flush() {
+                publish_window_tracking_offset(&frame_settings_client, outcome).await;
             }
         })
         .detach();

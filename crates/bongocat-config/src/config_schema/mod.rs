@@ -39,7 +39,9 @@ pub use model::{
 };
 pub use overlay::{
     DEFAULT_HIDE_ON_IDLE_DELAY_SECONDS, MAXIMUM_HIDE_ON_IDLE_DELAY_SECONDS,
-    MAXIMUM_HIDE_ON_POINTER_HOVER_DELAY_SECONDS, OverlayConfig,
+    MAXIMUM_HIDE_ON_POINTER_HOVER_DELAY_SECONDS, MAXIMUM_WINDOW_TRACKING_OFFSET,
+    MAXIMUM_WINDOW_TRACKING_OWNER_NAME_BYTES, MAXIMUM_WINDOW_TRACKING_TITLE_BYTES, OverlayConfig,
+    WindowTrackingAnchor, WindowTrackingConfig,
 };
 pub use system::SystemConfig;
 pub use updates::UpdateConfig;
@@ -86,6 +88,7 @@ impl Default for NativeConfig {
                 hide_on_idle: false,
                 hide_on_idle_delay_seconds: DEFAULT_HIDE_ON_IDLE_DELAY_SECONDS,
                 keep_inside_screen: true,
+                window_tracking: WindowTrackingConfig::default(),
             },
             input: InputConfig {
                 gamepad: GamepadInputConfig {
@@ -161,6 +164,44 @@ impl NativeConfig {
         if self.overlay.hide_on_idle_delay_seconds > MAXIMUM_HIDE_ON_IDLE_DELAY_SECONDS {
             return Err(ConfigError::InvalidValue(
                 "overlay.hide_on_idle_delay_seconds",
+            ));
+        }
+        if !(-MAXIMUM_WINDOW_TRACKING_OFFSET..=MAXIMUM_WINDOW_TRACKING_OFFSET)
+            .contains(&self.overlay.window_tracking.offset_x)
+        {
+            return Err(ConfigError::InvalidValue(
+                "overlay.window_tracking.offset_x",
+            ));
+        }
+        if !(-MAXIMUM_WINDOW_TRACKING_OFFSET..=MAXIMUM_WINDOW_TRACKING_OFFSET)
+            .contains(&self.overlay.window_tracking.offset_y)
+        {
+            return Err(ConfigError::InvalidValue(
+                "overlay.window_tracking.offset_y",
+            ));
+        }
+        if self
+            .overlay
+            .window_tracking
+            .target_owner_name
+            .as_ref()
+            .is_some_and(|name| {
+                name.trim().is_empty() || name.len() > MAXIMUM_WINDOW_TRACKING_OWNER_NAME_BYTES
+            })
+        {
+            return Err(ConfigError::InvalidValue(
+                "overlay.window_tracking.target_owner_name",
+            ));
+        }
+        if self
+            .overlay
+            .window_tracking
+            .target_window_title
+            .as_ref()
+            .is_some_and(|title| title.len() > MAXIMUM_WINDOW_TRACKING_TITLE_BYTES)
+        {
+            return Err(ConfigError::InvalidValue(
+                "overlay.window_tracking.target_window_title",
             ));
         }
         if !(0.0..1.0).contains(&self.input.gamepad.stick_dead_zone)

@@ -67,6 +67,152 @@ pub(super) fn random_behavior_mode_options(
         .map(|mode| random_behavior_mode_display_name(mode, display_language))
 }
 
+pub(super) fn window_tracking_anchor_display_name(
+    anchor: SettingsWindowTrackingAnchor,
+    display_language: SettingsLanguage,
+) -> &'static str {
+    let key = match anchor {
+        SettingsWindowTrackingAnchor::TopLeft => {
+            "settings.overlay.window_tracking.anchor.options.top_left"
+        }
+        SettingsWindowTrackingAnchor::TopCenter => {
+            "settings.overlay.window_tracking.anchor.options.top_center"
+        }
+        SettingsWindowTrackingAnchor::TopRight => {
+            "settings.overlay.window_tracking.anchor.options.top_right"
+        }
+        SettingsWindowTrackingAnchor::BottomLeft => {
+            "settings.overlay.window_tracking.anchor.options.bottom_left"
+        }
+        SettingsWindowTrackingAnchor::BottomCenter => {
+            "settings.overlay.window_tracking.anchor.options.bottom_center"
+        }
+        SettingsWindowTrackingAnchor::BottomRight => {
+            "settings.overlay.window_tracking.anchor.options.bottom_right"
+        }
+    };
+    bongocat_i18n::text(display_language.catalog_locale(), key)
+}
+
+pub(super) fn window_tracking_anchor_from_display_name(
+    name: &str,
+    display_language: SettingsLanguage,
+) -> Option<SettingsWindowTrackingAnchor> {
+    SettingsWindowTrackingAnchor::ALL
+        .into_iter()
+        .find(|anchor| window_tracking_anchor_display_name(*anchor, display_language) == name)
+}
+
+pub(super) fn window_tracking_anchor_options(
+    display_language: SettingsLanguage,
+) -> [&'static str; SettingsWindowTrackingAnchor::ALL.len()] {
+    SettingsWindowTrackingAnchor::ALL
+        .map(|anchor| window_tracking_anchor_display_name(anchor, display_language))
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct TrackedWindowChoice {
+    pub(super) window_id: Option<u64>,
+    pub(super) owner_name: Option<String>,
+    pub(super) title: Option<String>,
+    label: SharedString,
+}
+
+impl TrackedWindowChoice {
+    pub(super) fn none(language: SettingsLanguage) -> Self {
+        Self {
+            window_id: None,
+            owner_name: None,
+            title: None,
+            label: bongocat_i18n::text(
+                language.catalog_locale(),
+                "settings.overlay.window_tracking.target.none",
+            )
+            .into(),
+        }
+    }
+
+    pub(super) fn format_label(
+        owner_name: &str,
+        title: Option<&str>,
+        window_id: Option<u64>,
+    ) -> SharedString {
+        match title.map(str::trim).filter(|title| !title.is_empty()) {
+            Some(title) if !title.eq_ignore_ascii_case(owner_name) => {
+                format!("{owner_name} — {title}").into()
+            }
+            Some(_) => owner_name.to_owned().into(),
+            None => match window_id {
+                Some(id) => format!("{owner_name} (#{id})").into(),
+                None => owner_name.to_owned().into(),
+            },
+        }
+    }
+
+    pub(super) fn matches_settings(&self, settings: &SettingsWindowTracking) -> bool {
+        if self.owner_name.is_none() {
+            return settings.target_window_id.is_none() && settings.target_owner_name.is_none();
+        }
+        if let (Some(choice_id), Some(target_id)) = (self.window_id, settings.target_window_id) {
+            return choice_id == target_id;
+        }
+        self.owner_name.as_deref() == settings.target_owner_name.as_deref()
+            && self.title.as_deref() == settings.target_window_title.as_deref()
+    }
+}
+
+impl SearchableListItem for TrackedWindowChoice {
+    type Value = Self;
+
+    fn title(&self) -> SharedString {
+        self.label.clone()
+    }
+
+    fn value(&self) -> &Self::Value {
+        self
+    }
+}
+
+pub(super) fn window_tracking_target_options(
+    windows: &[SettingsTrackableWindow],
+    configured: &SettingsWindowTracking,
+    language: SettingsLanguage,
+) -> Vec<TrackedWindowChoice> {
+    let mut options = vec![TrackedWindowChoice::none(language)];
+    options.extend(windows.iter().map(|window| {
+        let title = (!window.title.trim().is_empty()).then(|| window.title.clone());
+        TrackedWindowChoice {
+            window_id: Some(window.window_id),
+            owner_name: Some(window.owner_name.clone()),
+            title: title.clone(),
+            label: TrackedWindowChoice::format_label(
+                &window.owner_name,
+                title.as_deref(),
+                Some(window.window_id),
+            ),
+        }
+    }));
+    if configured.target_owner_name.is_some()
+        && !options
+            .iter()
+            .any(|option| option.matches_settings(configured))
+        && let Some(owner_name) = configured.target_owner_name.clone()
+    {
+        let title = configured.target_window_title.clone();
+        options.push(TrackedWindowChoice {
+            window_id: configured.target_window_id,
+            owner_name: Some(owner_name.clone()),
+            title: title.clone(),
+            label: TrackedWindowChoice::format_label(
+                &owner_name,
+                title.as_deref(),
+                configured.target_window_id,
+            ),
+        });
+    }
+    options
+}
+
 /// Which gamepad connection state one of the two model targets answers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum GamepadConnectionState {

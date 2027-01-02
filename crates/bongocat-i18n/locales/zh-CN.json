@@ -331,7 +331,8 @@
       "dock_icon_update_failed": "无法更新程序坞图标。",
       "window_hide_failed": "无法隐藏设置窗口",
       "window_layout_save_failed": "无法保存窗口布局",
-      "application_shutdown_failed": "BongoCat 未能完全关闭"
+      "application_shutdown_failed": "BongoCat 未能完全关闭",
+      "tracked_window_unavailable": "所选窗口已关闭或不可用，请重新打开窗口列表选择。"
     }
   },
   "settings": {
@@ -419,6 +420,35 @@
       },
       "maximum_fps": {
         "label": "最大帧率"
+      },
+      "window_tracking": {
+        "title": "窗口跟随",
+        "enabled": {
+          "label": "跟随指定窗口",
+          "description": "将猫咪吸附到目标窗口，使其随窗口移动、缩放和隐藏。"
+        },
+        "target": {
+          "label": "目标窗口",
+          "none": "无",
+          "refresh": "刷新窗口列表"
+        },
+        "anchor": {
+          "label": "吸附位置",
+          "options": {
+            "top_left": "左上角",
+            "top_center": "顶部居中",
+            "top_right": "右上角",
+            "bottom_left": "左下角",
+            "bottom_center": "底部居中",
+            "bottom_right": "右下角"
+          }
+        },
+        "scale_with_window": {
+          "label": "随目标窗口缩放"
+        },
+        "hide_when_unavailable": {
+          "label": "目标窗口最小化或关闭时隐藏"
+        }
       }
     },
     "models": {

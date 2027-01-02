@@ -22,6 +22,10 @@ mod idle;
 /// sessions for the same reason as [`hover`].
 mod placement;
 
+/// Window tracking state machine: moves, resizes, and hides the overlay
+/// alongside a target desktop window.
+mod window_tracking;
+
 /// Right-button drag resizing of the model window. Gated with the native
 /// sessions for the same reason as [`hover`]: only they receive the pointer
 /// messages the state machine consumes.
@@ -127,7 +131,8 @@ pub use plugin_layer::{
 };
 pub use preview::{run_interactive_model_preview, run_model_preview, run_model_switch_preview};
 pub use product_session::{
-    OverlayContextMenuRequest, OverlayInteractionSinks, OverlayResizeOutcome, ProductOverlaySession,
+    OverlayContextMenuRequest, OverlayInteractionSinks, OverlayResizeOutcome,
+    OverlayTrackingOffsetOutcome, ProductOverlaySession,
 };
 pub use report::{OverlayTickOutcome, ProductOverlayReport};
 pub use timing::{FrameTimingSummary, PreviewReport};

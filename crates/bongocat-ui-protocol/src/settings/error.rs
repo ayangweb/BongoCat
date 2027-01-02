@@ -47,11 +47,12 @@ pub enum SettingsErrorCode {
     DockIconUpdateFailed,
     WindowHideFailed,
     WindowStatePersistFailed,
+    TrackedWindowUnavailable,
     ShutdownFailed,
 }
 
 impl SettingsErrorCode {
-    pub const ALL: [Self; 42] = [
+    pub const ALL: [Self; 43] = [
         Self::ServiceUnavailable,
         Self::SnapshotOutdated,
         Self::RuntimeUnavailable,
@@ -93,6 +94,7 @@ impl SettingsErrorCode {
         Self::DockIconUpdateFailed,
         Self::WindowHideFailed,
         Self::WindowStatePersistFailed,
+        Self::TrackedWindowUnavailable,
         Self::ShutdownFailed,
     ];
 
@@ -139,6 +141,7 @@ impl SettingsErrorCode {
             Self::DockIconUpdateFailed => "dock_icon_update_failed",
             Self::WindowHideFailed => "window_hide_failed",
             Self::WindowStatePersistFailed => "window_state_persist_failed",
+            Self::TrackedWindowUnavailable => "tracked_window_unavailable",
             Self::ShutdownFailed => "shutdown_failed",
         }
     }
@@ -232,6 +235,9 @@ impl SettingsError {
             SettingsErrorCode::DockIconUpdateFailed => "Could not update the Dock icon.",
             SettingsErrorCode::WindowHideFailed => "Settings window could not be hidden",
             SettingsErrorCode::WindowStatePersistFailed => "The window layout could not be saved",
+            SettingsErrorCode::TrackedWindowUnavailable => {
+                "The selected window is no longer available. Reopen the window list to choose another."
+            }
             SettingsErrorCode::ShutdownFailed => "BongoCat could not close completely",
         }
     }

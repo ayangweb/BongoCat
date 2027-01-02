@@ -101,6 +101,14 @@ pub enum SettingsCommand {
         settings: SettingsOverlay,
         reply: SettingsReply<Result<SettingsSnapshot, SettingsError>>,
     },
+    SetWindowTracking {
+        expected_config_revision: u64,
+        settings: SettingsWindowTracking,
+        reply: SettingsReply<Result<SettingsSnapshot, SettingsError>>,
+    },
+    ListTrackableWindows {
+        reply: SettingsReply<Result<Vec<SettingsTrackableWindow>, SettingsError>>,
+    },
     SetMotionAudioEnabled {
         expected_config_revision: u64,
         enabled: bool,

@@ -1,4 +1,7 @@
-use crate::{SystemMenuAction, SystemMenuError, SystemMenuPresentation};
+use crate::{
+    SystemMenuAction, SystemMenuError, SystemMenuPresentation, TrackedWindowInfo,
+    list_trackable_windows,
+};
 use image::ImageReader;
 use muda::{
     CheckMenuItem, ContextMenu, IsMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem,
@@ -24,6 +27,11 @@ const TOGGLE_OVERLAY_VISIBILITY_ID: &str = "bongocat.toggle-overlay";
 const TOGGLE_CLICK_THROUGH_ID: &str = "bongocat.toggle-click-through";
 const TOGGLE_ALWAYS_ON_TOP_ID: &str = "bongocat.toggle-always-on-top";
 const TOGGLE_HIDE_ON_POINTER_HOVER_ID: &str = "bongocat.toggle-hide-on-pointer-hover";
+const WINDOW_TRACKING_SUBMENU_ID: &str = "bongocat.window-tracking";
+const WINDOW_TRACKING_NONE_ID: &str = "bongocat.window-tracking.none";
+const WINDOW_TRACKING_TARGET_PREFIX: &str = "bongocat.window-tracking.target.";
+const TOGGLE_WINDOW_TRACKING_SCALE_ID: &str = "bongocat.window-tracking.scale";
+const TOGGLE_WINDOW_TRACKING_HIDE_ID: &str = "bongocat.window-tracking.hide";
 const CHECK_FOR_UPDATES_ID: &str = "bongocat.check-for-updates";
 const QUIT_ID: &str = "bongocat.quit";
 
@@ -34,16 +42,23 @@ const STATUS_ICON_BYTES: &[u8] = include_bytes!("../../../resources/icons/tray-w
 
 /// The platform owner for both native menu surfaces.
 ///
-/// The tray and model-window context surfaces intentionally share one native
-/// menu tree and one set of item instances. The owner keeps the menu rooted
-/// with the tray icon while also allowing the overlay to present that same
-/// menu at its own HWND/`NSView`.
+/// Each surface owns its own native menu tree so AppKit/Win32 never share item
+/// instances across parent menus. The tray menu intentionally omits the dynamic
+/// `Window tracking` submenu because the tray click path cannot refresh it on
+/// demand before AppKit opens the menu; `Window tracking` lives on the
+/// model-window context menu, which always refreshes live windows before popup.
 pub struct SystemMenu {
     // Keep the tray icon first: the native menu handles must be released after
     // the status item stops using them.
     tray_icon: TrayIcon,
+    _tray_menu: Menu,
+    tray_model_window: Submenu,
+    tray_items: NativeMenuItems,
     menu: Menu,
     model_window: Submenu,
+    window_tracking: Submenu,
+    window_tracking_dynamic_items: Vec<CheckMenuItem>,
+    presentation: SystemMenuPresentation,
     items: NativeMenuItems,
     #[cfg(target_os = "windows")]
     tray_icon_id: TrayIconId,
@@ -58,6 +73,9 @@ struct NativeMenuItems {
     toggle_click_through: CheckMenuItem,
     toggle_always_on_top: CheckMenuItem,
     toggle_hide_on_pointer_hover: CheckMenuItem,
+    window_tracking_none: CheckMenuItem,
+    toggle_window_tracking_scale: CheckMenuItem,
+    toggle_window_tracking_hide: CheckMenuItem,
     check_for_updates: Option<MenuItem>,
     quit: MenuItem,
 }
@@ -67,6 +85,7 @@ enum MenuEntry {
     OpenSettings,
     Separator,
     ModelWindow,
+    WindowTracking,
     ToggleOverlay,
     ToggleClickThrough,
     ToggleAlwaysOnTop,
@@ -75,10 +94,21 @@ enum MenuEntry {
     Quit,
 }
 
-const MENU_ENTRIES: &[MenuEntry] = &[
+const TRAY_MENU_ENTRIES: &[MenuEntry] = &[
     MenuEntry::OpenSettings,
     MenuEntry::Separator,
     MenuEntry::ModelWindow,
+    MenuEntry::Separator,
+    MenuEntry::CheckForUpdates,
+    MenuEntry::Separator,
+    MenuEntry::Quit,
+];
+
+const CONTEXT_MENU_ENTRIES: &[MenuEntry] = &[
+    MenuEntry::OpenSettings,
+    MenuEntry::Separator,
+    MenuEntry::ModelWindow,
+    MenuEntry::WindowTracking,
     MenuEntry::Separator,
     MenuEntry::CheckForUpdates,
     MenuEntry::Separator,
@@ -131,6 +161,29 @@ impl NativeMenuItems {
                 presentation.hide_on_pointer_hover_enabled,
                 None,
             ),
+            window_tracking_none: CheckMenuItem::with_id(
+                WINDOW_TRACKING_NONE_ID,
+                &presentation.window_tracking_none,
+                true,
+                !presentation.window_tracking_enabled
+                    || (presentation.window_tracking_target_window_id.is_none()
+                        && presentation.window_tracking_target_owner_name.is_none()),
+                None,
+            ),
+            toggle_window_tracking_scale: CheckMenuItem::with_id(
+                TOGGLE_WINDOW_TRACKING_SCALE_ID,
+                &presentation.window_tracking_scale_with_window,
+                presentation.window_tracking_enabled,
+                presentation.window_tracking_scale_with_window_enabled,
+                None,
+            ),
+            toggle_window_tracking_hide: CheckMenuItem::with_id(
+                TOGGLE_WINDOW_TRACKING_HIDE_ID,
+                &presentation.window_tracking_hide_when_unavailable,
+                presentation.window_tracking_enabled,
+                presentation.window_tracking_hide_when_unavailable_enabled,
+                None,
+            ),
             // Update availability is a build/channel fact and does not change
             // during the lifetime of this owner. Do not leave a permanently
             // disabled row in a production tray menu when the channel cannot
@@ -164,6 +217,25 @@ impl NativeMenuItems {
             .set_text(&presentation.hide_on_pointer_hover);
         self.toggle_hide_on_pointer_hover
             .set_checked(presentation.hide_on_pointer_hover_enabled);
+        self.window_tracking_none
+            .set_text(&presentation.window_tracking_none);
+        self.window_tracking_none.set_checked(
+            !presentation.window_tracking_enabled
+                || (presentation.window_tracking_target_window_id.is_none()
+                    && presentation.window_tracking_target_owner_name.is_none()),
+        );
+        self.toggle_window_tracking_scale
+            .set_text(&presentation.window_tracking_scale_with_window);
+        self.toggle_window_tracking_scale
+            .set_enabled(presentation.window_tracking_enabled);
+        self.toggle_window_tracking_scale
+            .set_checked(presentation.window_tracking_scale_with_window_enabled);
+        self.toggle_window_tracking_hide
+            .set_text(&presentation.window_tracking_hide_when_unavailable);
+        self.toggle_window_tracking_hide
+            .set_enabled(presentation.window_tracking_enabled);
+        self.toggle_window_tracking_hide
+            .set_checked(presentation.window_tracking_hide_when_unavailable_enabled);
         if let Some(check_for_updates) = &self.check_for_updates {
             check_for_updates.set_text(&presentation.check_for_updates);
             check_for_updates.set_enabled(presentation.update_check_available);
@@ -181,6 +253,22 @@ impl SystemMenu {
         MainThreadMarker::new().ok_or(SystemMenuError::WrongThread)?;
 
         let icon = load_status_icon()?;
+        let tray_items = NativeMenuItems::new(&presentation, presentation.update_check_available);
+        let tray_model_window = Submenu::with_id(
+            MenuId::new(MODEL_WINDOW_SUBMENU_ID),
+            &presentation.model_window,
+            true,
+        );
+        append_model_window_entries(&tray_model_window, &tray_items)?;
+        let tray_menu = Menu::new();
+        append_menu_entries(
+            &tray_menu,
+            &tray_items,
+            &tray_model_window,
+            None,
+            TRAY_MENU_ENTRIES,
+        )?;
+
         let items = NativeMenuItems::new(&presentation, presentation.update_check_available);
         let model_window = Submenu::with_id(
             MenuId::new(MODEL_WINDOW_SUBMENU_ID),
@@ -189,16 +277,30 @@ impl SystemMenu {
         );
         append_model_window_entries(&model_window, &items)?;
 
-        // One menu tree serves both the tray and the model-window context
-        // surface. The optional update row is omitted when its channel cannot
-        // produce a release.
+        let window_tracking = Submenu::with_id(
+            MenuId::new(WINDOW_TRACKING_SUBMENU_ID),
+            &presentation.window_tracking,
+            true,
+        );
+        let window_tracking_dynamic_items =
+            rebuild_window_tracking_submenu(&window_tracking, &items, &presentation, &[])?;
+
+        // The model-window context menu refreshes live trackable windows right
+        // before opening, so the dynamic Window tracking submenu lives only on
+        // this tree rather than on the tray menu.
         let menu = Menu::new();
-        append_menu_entries(&menu, &items, &model_window, MENU_ENTRIES)?;
+        append_menu_entries(
+            &menu,
+            &items,
+            &model_window,
+            Some(&window_tracking),
+            CONTEXT_MENU_ENTRIES,
+        )?;
 
         let tray_icon_id = TrayIconId::new(TRAY_ICON_ID);
         let tray_icon_builder = TrayIconBuilder::new()
             .with_id(tray_icon_id.clone())
-            .with_menu(Box::new(menu.clone()))
+            .with_menu(Box::new(tray_menu.clone()))
             .with_tooltip(&presentation.tooltip)
             .with_menu_on_left_click(cfg!(target_os = "macos"))
             .with_menu_on_right_click(true);
@@ -227,8 +329,14 @@ impl SystemMenu {
         let (sender, receiver) = mpsc::channel();
         Ok(Self {
             tray_icon,
+            _tray_menu: tray_menu,
+            tray_model_window,
+            tray_items,
             menu,
             model_window,
+            window_tracking,
+            window_tracking_dynamic_items,
+            presentation,
             items,
             #[cfg(target_os = "windows")]
             tray_icon_id,
@@ -255,8 +363,28 @@ impl SystemMenu {
         #[cfg(target_os = "macos")]
         MainThreadMarker::new().ok_or(SystemMenuError::WrongThread)?;
 
+        self.tray_items.update(&presentation);
+        self.tray_model_window.set_text(&presentation.model_window);
         self.items.update(&presentation);
         self.model_window.set_text(&presentation.model_window);
+        self.window_tracking.set_text(&presentation.window_tracking);
+        self.presentation = presentation;
+        Ok(())
+    }
+
+    /// Refresh the live list of open desktop windows inside the Window tracking
+    /// submenu so right-clicking the cat always shows up-to-date targets.
+    pub fn refresh_trackable_windows(&mut self) -> Result<(), SystemMenuError> {
+        #[cfg(target_os = "macos")]
+        MainThreadMarker::new().ok_or(SystemMenuError::WrongThread)?;
+
+        let windows = list_trackable_windows();
+        self.window_tracking_dynamic_items = rebuild_window_tracking_submenu(
+            &self.window_tracking,
+            &self.items,
+            &self.presentation,
+            &windows,
+        )?;
         Ok(())
     }
 
@@ -286,9 +414,10 @@ impl SystemMenu {
 
     /// Present the model-window context menu at the current pointer location.
     pub fn show_context_menu_for_window(
-        &self,
+        &mut self,
         window: &impl HasWindowHandle,
     ) -> Result<(), SystemMenuError> {
+        self.refresh_trackable_windows()?;
         let window = window
             .window_handle()
             .map_err(|_| SystemMenuError::WindowHandleUnavailable)?;
@@ -367,12 +496,16 @@ fn append_menu_entries(
     menu: &Menu,
     items: &NativeMenuItems,
     model_window: &Submenu,
+    window_tracking: Option<&Submenu>,
     entries: &[MenuEntry],
 ) -> Result<(), SystemMenuError> {
     let mut previous_was_separator = false;
     for entry in entries {
         let entry = *entry;
         if entry == MenuEntry::CheckForUpdates && items.check_for_updates.is_none() {
+            continue;
+        }
+        if entry == MenuEntry::WindowTracking && window_tracking.is_none() {
             continue;
         }
         if entry == MenuEntry::Separator {
@@ -390,6 +523,10 @@ fn append_menu_entries(
             MenuEntry::OpenSettings => append_item(menu, &items.open_settings)?,
             MenuEntry::Separator => unreachable!("separator handled above"),
             MenuEntry::ModelWindow => append_item(menu, model_window)?,
+            MenuEntry::WindowTracking => append_item(
+                menu,
+                window_tracking.ok_or(SystemMenuError::MenuCreateFailed)?,
+            )?,
             MenuEntry::ToggleOverlay => append_item(menu, &items.toggle_overlay)?,
             MenuEntry::ToggleClickThrough => append_item(menu, &items.toggle_click_through)?,
             MenuEntry::ToggleAlwaysOnTop => append_item(menu, &items.toggle_always_on_top)?,
@@ -428,6 +565,93 @@ fn append_model_window_entries(
     Ok(())
 }
 
+fn rebuild_window_tracking_submenu(
+    submenu: &Submenu,
+    items: &NativeMenuItems,
+    presentation: &SystemMenuPresentation,
+    windows: &[TrackedWindowInfo],
+) -> Result<Vec<CheckMenuItem>, SystemMenuError> {
+    while submenu.remove_at(0).is_some() {}
+
+    let mut matched_any = false;
+    let mut dynamic_items = Vec::with_capacity(windows.len());
+    for window in windows {
+        let is_selected = presentation.window_tracking_enabled
+            && tracked_window_matches_presentation(window, presentation);
+        if is_selected {
+            matched_any = true;
+        }
+        let label =
+            format_tracked_window_label(&window.owner_name, &window.title, window.window_id);
+        let item = CheckMenuItem::with_id(
+            format!("{WINDOW_TRACKING_TARGET_PREFIX}{}", window.window_id),
+            label,
+            true,
+            is_selected,
+            None,
+        );
+        dynamic_items.push(item);
+    }
+
+    items
+        .window_tracking_none
+        .set_checked(!presentation.window_tracking_enabled || !matched_any);
+    submenu
+        .append(&items.window_tracking_none)
+        .map_err(|_| SystemMenuError::MenuCreateFailed)?;
+    for item in &dynamic_items {
+        submenu
+            .append(item)
+            .map_err(|_| SystemMenuError::MenuCreateFailed)?;
+    }
+    submenu
+        .append(&PredefinedMenuItem::separator())
+        .map_err(|_| SystemMenuError::MenuCreateFailed)?;
+    submenu
+        .append(&items.toggle_window_tracking_scale)
+        .map_err(|_| SystemMenuError::MenuCreateFailed)?;
+    submenu
+        .append(&items.toggle_window_tracking_hide)
+        .map_err(|_| SystemMenuError::MenuCreateFailed)?;
+
+    Ok(dynamic_items)
+}
+
+fn tracked_window_matches_presentation(
+    window: &TrackedWindowInfo,
+    presentation: &SystemMenuPresentation,
+) -> bool {
+    if let Some(target_id) = presentation.window_tracking_target_window_id {
+        return window.window_id == target_id;
+    }
+    let Some(owner) = presentation.window_tracking_target_owner_name.as_deref() else {
+        return false;
+    };
+    if !window.owner_name.eq_ignore_ascii_case(owner) {
+        return false;
+    }
+    match presentation
+        .window_tracking_target_window_title
+        .as_deref()
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+    {
+        Some(title) => window.title.eq_ignore_ascii_case(title),
+        None => true,
+    }
+}
+
+fn format_tracked_window_label(owner_name: &str, title: &str, window_id: u64) -> String {
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        format!("{owner_name} (#{window_id})")
+    } else if trimmed.eq_ignore_ascii_case(owner_name) {
+        owner_name.to_owned()
+    } else {
+        format!("{owner_name} — {trimmed}")
+    }
+}
+
 fn append_item(menu: &Menu, item: &dyn IsMenuItem) -> Result<(), SystemMenuError> {
     menu.append(item)
         .map_err(|_| SystemMenuError::MenuCreateFailed)
@@ -450,12 +674,19 @@ fn visibility_checked(overlay_visible: bool) -> bool {
 }
 
 fn action_for_menu_id(id: &MenuId) -> Option<SystemMenuAction> {
+    if let Some(raw_id) = id.0.strip_prefix(WINDOW_TRACKING_TARGET_PREFIX) {
+        let window_id = raw_id.parse::<u64>().ok()?;
+        return Some(SystemMenuAction::SelectTrackedWindow(Some(window_id)));
+    }
     Some(match id.0.as_str() {
         OPEN_SETTINGS_ID => SystemMenuAction::OpenSettings,
         TOGGLE_OVERLAY_VISIBILITY_ID => SystemMenuAction::ToggleOverlayVisibility,
         TOGGLE_CLICK_THROUGH_ID => SystemMenuAction::ToggleClickThrough,
         TOGGLE_ALWAYS_ON_TOP_ID => SystemMenuAction::ToggleAlwaysOnTop,
         TOGGLE_HIDE_ON_POINTER_HOVER_ID => SystemMenuAction::ToggleHideOnPointerHover,
+        WINDOW_TRACKING_NONE_ID => SystemMenuAction::SelectTrackedWindow(None),
+        TOGGLE_WINDOW_TRACKING_SCALE_ID => SystemMenuAction::ToggleWindowTrackingScaleWithWindow,
+        TOGGLE_WINDOW_TRACKING_HIDE_ID => SystemMenuAction::ToggleWindowTrackingHideWhenUnavailable,
         CHECK_FOR_UPDATES_ID => SystemMenuAction::CheckForUpdates,
         QUIT_ID => SystemMenuAction::Quit,
         _ => return None,
@@ -465,8 +696,8 @@ fn action_for_menu_id(id: &MenuId) -> Option<SystemMenuAction> {
 #[cfg(test)]
 mod tests {
     use super::{
-        MENU_ENTRIES, MODEL_WINDOW_ENTRIES, MenuEntry, SystemMenuAction, action_for_menu_id,
-        visibility_checked,
+        CONTEXT_MENU_ENTRIES, MODEL_WINDOW_ENTRIES, MenuEntry, SystemMenuAction, TRAY_MENU_ENTRIES,
+        action_for_menu_id, format_tracked_window_label, visibility_checked,
     };
     use muda::MenuId;
 
@@ -477,9 +708,12 @@ mod tests {
     }
 
     #[test]
-    fn both_menu_surfaces_use_the_same_layout() {
-        assert!(MENU_ENTRIES.contains(&MenuEntry::ModelWindow));
-        assert!(MENU_ENTRIES.contains(&MenuEntry::CheckForUpdates));
+    fn tray_omits_dynamic_window_tracking_while_context_menu_includes_it() {
+        assert!(!TRAY_MENU_ENTRIES.contains(&MenuEntry::WindowTracking));
+        assert!(CONTEXT_MENU_ENTRIES.contains(&MenuEntry::WindowTracking));
+        assert!(TRAY_MENU_ENTRIES.contains(&MenuEntry::ModelWindow));
+        assert!(CONTEXT_MENU_ENTRIES.contains(&MenuEntry::ModelWindow));
+        assert!(TRAY_MENU_ENTRIES.contains(&MenuEntry::CheckForUpdates));
 
         for entry in [
             MenuEntry::OpenSettings,
@@ -487,7 +721,8 @@ mod tests {
             MenuEntry::CheckForUpdates,
             MenuEntry::Quit,
         ] {
-            assert!(MENU_ENTRIES.contains(&entry));
+            assert!(TRAY_MENU_ENTRIES.contains(&entry));
+            assert!(CONTEXT_MENU_ENTRIES.contains(&entry));
         }
 
         for entry in [
@@ -498,6 +733,19 @@ mod tests {
         ] {
             assert!(MODEL_WINDOW_ENTRIES.contains(&entry));
         }
+    }
+
+    #[test]
+    fn empty_window_title_label_disambiguates_with_window_id() {
+        assert_eq!(
+            format_tracked_window_label("Safari", "", 42),
+            "Safari (#42)"
+        );
+        assert_eq!(
+            format_tracked_window_label("Safari", "GitHub", 42),
+            "Safari — GitHub"
+        );
+        assert_eq!(format_tracked_window_label("Finder", "Finder", 7), "Finder");
     }
 
     #[test]
@@ -521,6 +769,22 @@ mod tests {
         assert_eq!(
             action_for_menu_id(&MenuId::new("bongocat.toggle-hide-on-pointer-hover")),
             Some(SystemMenuAction::ToggleHideOnPointerHover)
+        );
+        assert_eq!(
+            action_for_menu_id(&MenuId::new("bongocat.window-tracking.none")),
+            Some(SystemMenuAction::SelectTrackedWindow(None))
+        );
+        assert_eq!(
+            action_for_menu_id(&MenuId::new("bongocat.window-tracking.target.42")),
+            Some(SystemMenuAction::SelectTrackedWindow(Some(42)))
+        );
+        assert_eq!(
+            action_for_menu_id(&MenuId::new("bongocat.window-tracking.scale")),
+            Some(SystemMenuAction::ToggleWindowTrackingScaleWithWindow)
+        );
+        assert_eq!(
+            action_for_menu_id(&MenuId::new("bongocat.window-tracking.hide")),
+            Some(SystemMenuAction::ToggleWindowTrackingHideWhenUnavailable)
         );
         assert_eq!(
             action_for_menu_id(&MenuId::new("bongocat.check-for-updates")),

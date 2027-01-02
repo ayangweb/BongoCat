@@ -28,6 +28,7 @@ pub(crate) enum PendingOperation {
     OverlayCornerRadius,
     OverlayHoverHideDelay,
     OverlayIdleHideDelay,
+    WindowTracking,
     MotionAudio,
     CommandShortcuts,
     BehaviorShortcuts,
@@ -120,6 +121,10 @@ pub(crate) enum SettingValue {
         expected_config_revision: u64,
         hide_on_idle_delay_seconds: u32,
         settings: SettingsOverlay,
+    },
+    WindowTracking {
+        expected_config_revision: u64,
+        settings: SettingsWindowTracking,
     },
     MotionAudioEnabled {
         expected_config_revision: u64,

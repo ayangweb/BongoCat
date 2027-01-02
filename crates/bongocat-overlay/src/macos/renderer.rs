@@ -359,6 +359,22 @@ impl NativeOverlay {
         self.panel.setLevel(main_window_level(always_on_top));
     }
 
+    /// Match the tracked window's level and order the overlay directly above it
+    /// in the global z-order so any window covering the target also covers the
+    /// overlay.
+    pub(crate) fn follow_window_level(&self, target_window_id: u64, target_level: i32) {
+        let level = target_level as NSWindowLevel;
+        if self.panel.level() != level {
+            self.panel.setLevel(level);
+        }
+        if self.panel.isVisible()
+            && let Ok(relative_to) = isize::try_from(target_window_id)
+        {
+            self.panel
+                .orderWindow_relativeTo(NSWindowOrderingMode::Above, relative_to);
+        }
+    }
+
     pub(crate) fn set_click_through(&self, click_through: bool) {
         self.panel.setIgnoresMouseEvents(click_through);
     }

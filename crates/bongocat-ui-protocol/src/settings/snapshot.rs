@@ -41,6 +41,7 @@ pub struct SettingsSnapshot {
     pub check_for_updates_interval_hours: u16,
     pub overlay_visible: bool,
     pub overlay: SettingsOverlay,
+    pub window_tracking: SettingsWindowTracking,
     pub motion_audio_enabled: bool,
     /// Whether the application command bindings are allowed to reach the
     /// platform shortcut table. The shortcuts page renders it as the "disable
@@ -265,4 +266,65 @@ impl Default for SettingsOverlay {
             keep_inside_screen: true,
         }
     }
+}
+
+/// Which corner or edge of the tracked window the overlay anchors to.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SettingsWindowTrackingAnchor {
+    TopLeft,
+    TopCenter,
+    TopRight,
+    BottomLeft,
+    BottomCenter,
+    #[default]
+    BottomRight,
+}
+
+impl SettingsWindowTrackingAnchor {
+    pub const ALL: [Self; 6] = [
+        Self::TopLeft,
+        Self::TopCenter,
+        Self::TopRight,
+        Self::BottomLeft,
+        Self::BottomCenter,
+        Self::BottomRight,
+    ];
+}
+
+/// Settings for attaching the overlay window to a specific application window.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SettingsWindowTracking {
+    pub enabled: bool,
+    pub target_window_id: Option<u64>,
+    pub target_owner_name: Option<String>,
+    pub target_window_title: Option<String>,
+    pub anchor: SettingsWindowTrackingAnchor,
+    pub offset_x: i32,
+    pub offset_y: i32,
+    pub scale_with_window: bool,
+    pub hide_when_target_unavailable: bool,
+}
+
+impl Default for SettingsWindowTracking {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            target_window_id: None,
+            target_owner_name: None,
+            target_window_title: None,
+            anchor: SettingsWindowTrackingAnchor::default(),
+            offset_x: 0,
+            offset_y: 0,
+            scale_with_window: true,
+            hide_when_target_unavailable: true,
+        }
+    }
+}
+
+/// One currently open desktop window that the user can choose to track.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SettingsTrackableWindow {
+    pub window_id: u64,
+    pub owner_name: String,
+    pub title: String,
 }

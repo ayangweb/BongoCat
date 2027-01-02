@@ -266,6 +266,67 @@ impl OverlaySettings {
     }
 }
 
+/// Maximum horizontal or vertical offset from a tracked window anchor, in
+/// logical pixels (logical points on macOS; 96-DPI-normalized units on Windows).
+pub const MAXIMUM_WINDOW_TRACKING_OFFSET: i32 = 4_000;
+
+/// Which corner or edge of the tracked window the overlay anchors to.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum WindowTrackingAnchor {
+    TopLeft,
+    TopCenter,
+    TopRight,
+    BottomLeft,
+    BottomCenter,
+    #[default]
+    BottomRight,
+}
+
+/// Runtime settings for attaching the overlay window to a specific application
+/// window so the cat moves, resizes, and hides alongside it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WindowTrackingSettings {
+    pub enabled: bool,
+    /// Ephemeral OS window handle/ID for immediate exact matching during the
+    /// current session (`CGWindowID` on macOS, `HWND` on Windows).
+    pub target_window_id: Option<u64>,
+    /// Owner/application name used to re-attach when `target_window_id` is
+    /// absent or changes across restarts.
+    pub target_owner_name: Option<String>,
+    /// Optional window title used to disambiguate multiple windows of the same
+    /// application.
+    pub target_window_title: Option<String>,
+    pub anchor: WindowTrackingAnchor,
+    pub offset_x: i32,
+    pub offset_y: i32,
+    pub scale_with_window: bool,
+    pub hide_when_target_unavailable: bool,
+}
+
+impl Default for WindowTrackingSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            target_window_id: None,
+            target_owner_name: None,
+            target_window_title: None,
+            anchor: WindowTrackingAnchor::default(),
+            offset_x: 0,
+            offset_y: 0,
+            scale_with_window: true,
+            hide_when_target_unavailable: true,
+        }
+    }
+}
+
+impl WindowTrackingSettings {
+    pub fn is_valid(&self) -> bool {
+        (-MAXIMUM_WINDOW_TRACKING_OFFSET..=MAXIMUM_WINDOW_TRACKING_OFFSET).contains(&self.offset_x)
+            && (-MAXIMUM_WINDOW_TRACKING_OFFSET..=MAXIMUM_WINDOW_TRACKING_OFFSET)
+                .contains(&self.offset_y)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ModelSettings {
     pub mirror: bool,
@@ -466,6 +527,7 @@ pub enum RuntimeCommand {
     Tick,
     SetOverlayVisible(bool),
     SetOverlaySettings(OverlaySettings),
+    SetWindowTrackingSettings(WindowTrackingSettings),
     SetMaximumFps(u16),
     SetRandomBehaviorSettings(RandomBehaviorSettings),
     SetModelSettings(ModelSettings),
@@ -527,6 +589,7 @@ pub struct RuntimeSnapshot {
     pub state: RuntimeState,
     pub overlay_visible: bool,
     pub overlay_settings: OverlaySettings,
+    pub window_tracking_settings: WindowTrackingSettings,
     pub maximum_fps: u16,
     pub random_behavior_settings: RandomBehaviorSettings,
     pub model_settings: ModelSettings,
@@ -578,6 +641,7 @@ impl RuntimeSnapshot {
             state: RuntimeState::Starting,
             overlay_visible,
             overlay_settings: OverlaySettings::default(),
+            window_tracking_settings: WindowTrackingSettings::default(),
             maximum_fps: DEFAULT_MAXIMUM_FPS,
             random_behavior_settings: RandomBehaviorSettings::default(),
             model_settings: ModelSettings::default(),

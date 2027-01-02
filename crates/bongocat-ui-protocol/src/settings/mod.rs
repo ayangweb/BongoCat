@@ -68,6 +68,7 @@ pub use snapshot::{
     SettingsGamepadAxisSettings, SettingsModelBehaviorBinding, SettingsModelBehaviorName,
     SettingsModelSettings, SettingsOverlay, SettingsRandomBehavior, SettingsRandomBehaviorMode,
     SettingsShortcutBinding, SettingsShortcuts, SettingsSnapshot, SettingsTheme,
+    SettingsTrackableWindow, SettingsWindowTracking, SettingsWindowTrackingAnchor,
 };
 pub use startup::{
     SettingsStartupItemError, SettingsStartupItemState, SettingsStartupItemStatus,

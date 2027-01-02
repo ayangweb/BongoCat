@@ -331,7 +331,8 @@
       "dock_icon_update_failed": "Не удалось обновить значок в Dock.",
       "window_hide_failed": "Не удалось скрыть окно настроек",
       "window_layout_save_failed": "Не удалось сохранить расположение окна",
-      "application_shutdown_failed": "Не удалось полностью завершить работу BongoCat"
+      "application_shutdown_failed": "Не удалось полностью завершить работу BongoCat",
+      "tracked_window_unavailable": "Выбранное окно больше недоступно. Откройте список окон заново, чтобы выбрать другое."
     }
   },
   "settings": {
@@ -419,6 +420,35 @@
       },
       "maximum_fps": {
         "label": "Максимальная частота кадров (FPS)"
+      },
+      "window_tracking": {
+        "title": "Привязка к окну",
+        "enabled": {
+          "label": "Следовать за выбранным окном",
+          "description": "Привязывает кота к окну, чтобы он перемещался, масштабировался и скрывался вместе с ним."
+        },
+        "target": {
+          "label": "Целевое окно",
+          "none": "Нет",
+          "refresh": "Обновить список окон"
+        },
+        "anchor": {
+          "label": "Позиция привязки",
+          "options": {
+            "top_left": "Сверху слева",
+            "top_center": "Сверху по центру",
+            "top_right": "Сверху справа",
+            "bottom_left": "Снизу слева",
+            "bottom_center": "Снизу по центру",
+            "bottom_right": "Снизу справа"
+          }
+        },
+        "scale_with_window": {
+          "label": "Масштабировать вместе с целевым окном"
+        },
+        "hide_when_unavailable": {
+          "label": "Скрывать, когда целевое окно свёрнуто или закрыто"
+        }
       }
     },
     "models": {

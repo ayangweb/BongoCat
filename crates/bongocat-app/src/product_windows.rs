@@ -18,20 +18,60 @@ use product_shutdown::finish_product_quit;
 /// the placement write the frame loop already performs is what makes the new
 /// size survive a restart.
 pub(crate) async fn publish_overlay_scale(client: &SettingsClient, scale_percent: u16) {
+    const MAX_ATTEMPTS: usize = 3;
+    for _ in 0..MAX_ATTEMPTS {
+        let Ok(snapshot) = client.read_snapshot().await else {
+            return;
+        };
+        let Some(config_revision) = snapshot.config_revision else {
+            return;
+        };
+        if snapshot.overlay.scale_percent == scale_percent {
+            return;
+        }
+        let settings = SettingsOverlay {
+            scale_percent,
+            ..snapshot.overlay
+        };
+        match client.set_overlay_settings(config_revision, settings).await {
+            Ok(_) => return,
+            Err(error) if error.code() == SettingsErrorCode::SnapshotOutdated => continue,
+            Err(_) => return,
+        }
+    }
+}
+
+pub(crate) fn should_publish_window_tracking_offset(
+    snapshot: &bongocat_ui_protocol::SettingsWindowTracking,
+    outcome: &OverlayTrackingOffsetOutcome,
+) -> bool {
+    snapshot.enabled
+        && snapshot.target_window_id == outcome.target_window_id
+        && snapshot.target_owner_name == outcome.target_owner_name
+        && snapshot.target_window_title == outcome.target_window_title
+        && (snapshot.offset_x != outcome.offset_x || snapshot.offset_y != outcome.offset_y)
+}
+
+/// Persist a relative window-tracking offset after the user drags the overlay
+/// while it is attached to a tracked window, discarding stale offsets if the
+/// user switched targets during the debounce window.
+pub(crate) async fn publish_window_tracking_offset(
+    client: &SettingsClient,
+    outcome: OverlayTrackingOffsetOutcome,
+) {
     let Ok(snapshot) = client.read_snapshot().await else {
         return;
     };
     let Some(config_revision) = snapshot.config_revision else {
         return;
     };
-    if snapshot.overlay.scale_percent == scale_percent {
+    if !should_publish_window_tracking_offset(&snapshot.window_tracking, &outcome) {
         return;
     }
-    let settings = SettingsOverlay {
-        scale_percent,
-        ..snapshot.overlay
-    };
-    let _ = client.set_overlay_settings(config_revision, settings).await;
+    let mut settings = snapshot.window_tracking;
+    settings.offset_x = outcome.offset_x;
+    settings.offset_y = outcome.offset_y;
+    let _ = client.set_window_tracking(config_revision, settings).await;
 }
 
 /// Run one update against the settings view, retrying while GPUI cannot hand the
@@ -533,5 +573,46 @@ pub(crate) fn handle_shortcut_toggle_settings(cx: &mut App) {
             .map(|coordinator| Arc::clone(&coordinator.failures))
     {
         record_failure(&failures, error);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debounced_offset_is_rejected_after_switching_tracked_target() {
+        let new_target = bongocat_ui_protocol::SettingsWindowTracking {
+            enabled: true,
+            target_window_id: Some(200),
+            target_owner_name: Some("Browser".to_owned()),
+            target_window_title: Some("Docs".to_owned()),
+            offset_x: 0,
+            offset_y: 0,
+            ..bongocat_ui_protocol::SettingsWindowTracking::default()
+        };
+        let stale_outcome = OverlayTrackingOffsetOutcome {
+            offset_x: 48,
+            offset_y: -24,
+            target_window_id: Some(100),
+            target_owner_name: Some("Editor".to_owned()),
+            target_window_title: Some("Main".to_owned()),
+        };
+        assert!(!should_publish_window_tracking_offset(
+            &new_target,
+            &stale_outcome
+        ));
+
+        let matching_outcome = OverlayTrackingOffsetOutcome {
+            offset_x: 48,
+            offset_y: -24,
+            target_window_id: Some(200),
+            target_owner_name: Some("Browser".to_owned()),
+            target_window_title: Some("Docs".to_owned()),
+        };
+        assert!(should_publish_window_tracking_offset(
+            &new_target,
+            &matching_outcome
+        ));
     }
 }

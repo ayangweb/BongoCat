@@ -331,7 +331,8 @@
       "dock_icon_update_failed": "無法更新 Dock 圖示。",
       "window_hide_failed": "無法隱藏設定視窗",
       "window_layout_save_failed": "無法儲存視窗版面配置",
-      "application_shutdown_failed": "BongoCat 未能完全關閉"
+      "application_shutdown_failed": "BongoCat 未能完全關閉",
+      "tracked_window_unavailable": "所選視窗已關閉或無法使用，請重新開啟視窗清單並選擇。"
     }
   },
   "settings": {
@@ -419,6 +420,35 @@
       },
       "maximum_fps": {
         "label": "最大影格率"
+      },
+      "window_tracking": {
+        "title": "視窗跟隨",
+        "enabled": {
+          "label": "跟隨指定視窗",
+          "description": "將貓咪吸附到目標視窗，使其隨視窗移動、縮放和隱藏。"
+        },
+        "target": {
+          "label": "目標視窗",
+          "none": "無",
+          "refresh": "重新整理視窗列表"
+        },
+        "anchor": {
+          "label": "吸附位置",
+          "options": {
+            "top_left": "左上角",
+            "top_center": "頂部置中",
+            "top_right": "右上角",
+            "bottom_left": "左下角",
+            "bottom_center": "底部置中",
+            "bottom_right": "右下角"
+          }
+        },
+        "scale_with_window": {
+          "label": "隨目標視窗縮放"
+        },
+        "hide_when_unavailable": {
+          "label": "目標視窗最小化或關閉時隱藏"
+        }
       }
     },
     "models": {

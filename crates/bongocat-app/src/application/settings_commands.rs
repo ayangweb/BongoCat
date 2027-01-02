@@ -8,7 +8,7 @@
 use super::Application;
 use crate::config_projection::{
     logging_config_from_settings, model_settings_from_config, persistent_dead_zone,
-    random_behavior_mode_to_config, runtime_log_settings,
+    random_behavior_mode_to_config, runtime_log_settings, window_tracking_config_from_runtime,
 };
 use crate::shortcut_config::{active_shortcuts, shortcut_config_from_settings};
 use crate::{ApplicationError, RUNTIME_TIMEOUT};
@@ -16,7 +16,8 @@ use bongocat_config::{Language, ModelBehaviorName, ModelIdentity, Theme as Confi
 use bongocat_input::GamepadAxisSettings;
 use bongocat_runtime::{
     CursorSettings, ModelSettings, OverlaySettings, RandomBehaviorSettings, RuntimeCommand,
-    RuntimeCommandFailure, RuntimeRenderErrorCode, RuntimeSnapshot, maximum_fps_is_valid,
+    RuntimeCommandFailure, RuntimeRenderErrorCode, RuntimeSnapshot, WindowTrackingSettings,
+    maximum_fps_is_valid,
 };
 
 impl Application {
@@ -191,6 +192,41 @@ impl Application {
         let client = self.runtime.client();
         let sequence = client
             .send(RuntimeCommand::SetOverlaySettings(settings))
+            .map_err(ApplicationError::RuntimeCommand)?;
+        let snapshot = client
+            .wait_for_command(sequence, RUNTIME_TIMEOUT)
+            .ok_or(ApplicationError::RuntimeDidNotPublish)?;
+        if let Some(failure) = snapshot
+            .last_command_failure
+            .filter(|failure| failure.sequence == sequence)
+        {
+            return Err(ApplicationError::RuntimeCommandFailed(failure));
+        }
+        self.config = next_config;
+        self.config_revision = Some(next_revision);
+        Ok(snapshot)
+    }
+
+    pub fn set_window_tracking_settings(
+        &mut self,
+        settings: WindowTrackingSettings,
+    ) -> Result<RuntimeSnapshot, ApplicationError> {
+        if !settings.is_valid() {
+            return Err(ApplicationError::RuntimeCommandFailed(
+                RuntimeCommandFailure {
+                    sequence: 0,
+                    code: RuntimeRenderErrorCode::OverlaySettingsInvalid,
+                },
+            ));
+        }
+        let mut next_config = self.config.clone();
+        next_config.overlay.window_tracking = window_tracking_config_from_runtime(&settings);
+        let next_revision = self
+            .config_store
+            .commit_if_revision(&next_config, self.ready_config_revision()?)?;
+        let client = self.runtime.client();
+        let sequence = client
+            .send(RuntimeCommand::SetWindowTrackingSettings(settings))
             .map_err(ApplicationError::RuntimeCommand)?;
         let snapshot = client
             .wait_for_command(sequence, RUNTIME_TIMEOUT)

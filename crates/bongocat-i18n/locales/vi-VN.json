@@ -331,7 +331,8 @@
       "dock_icon_update_failed": "Không thể cập nhật biểu tượng Dock.",
       "window_hide_failed": "Không thể ẩn cửa sổ cài đặt",
       "window_layout_save_failed": "Không thể lưu bố cục cửa sổ",
-      "application_shutdown_failed": "BongoCat không thể đóng hoàn toàn"
+      "application_shutdown_failed": "BongoCat không thể đóng hoàn toàn",
+      "tracked_window_unavailable": "Cửa sổ đã chọn không còn khả dụng. Hãy mở lại danh sách cửa sổ để chọn cửa sổ khác."
     }
   },
   "settings": {
@@ -419,6 +420,35 @@
       },
       "maximum_fps": {
         "label": "FPS tối đa"
+      },
+      "window_tracking": {
+        "title": "Theo dõi cửa sổ",
+        "enabled": {
+          "label": "Gắn vào một cửa sổ cụ thể",
+          "description": "Gắn mèo vào cửa sổ mục tiêu để di chuyển, thay đổi kích thước và ẩn cùng cửa sổ đó."
+        },
+        "target": {
+          "label": "Cửa sổ mục tiêu",
+          "none": "Không có",
+          "refresh": "Làm mới danh sách cửa sổ"
+        },
+        "anchor": {
+          "label": "Vị trí neo",
+          "options": {
+            "top_left": "Trên bên trái",
+            "top_center": "Trên chính giữa",
+            "top_right": "Trên bên phải",
+            "bottom_left": "Dưới bên trái",
+            "bottom_center": "Dưới chính giữa",
+            "bottom_right": "Dưới bên phải"
+          }
+        },
+        "scale_with_window": {
+          "label": "Co giãn theo cửa sổ mục tiêu"
+        },
+        "hide_when_unavailable": {
+          "label": "Ẩn khi cửa sổ mục tiêu bị thu nhỏ hoặc đóng"
+        }
       }
     },
     "models": {

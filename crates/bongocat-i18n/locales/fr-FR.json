@@ -331,7 +331,8 @@
       "dock_icon_update_failed": "Impossible de mettre à jour l’icône du Dock.",
       "window_hide_failed": "La fenêtre des paramètres n’a pas pu être masquée",
       "window_layout_save_failed": "La disposition des fenêtres n’a pas pu être enregistrée",
-      "application_shutdown_failed": "BongoCat n’a pas pu se fermer complètement"
+      "application_shutdown_failed": "BongoCat n’a pas pu se fermer complètement",
+      "tracked_window_unavailable": "La fenêtre sélectionnée n’est plus disponible. Rouvrez la liste des fenêtres pour en choisir une autre."
     }
   },
   "settings": {
@@ -419,6 +420,35 @@
       },
       "maximum_fps": {
         "label": "FPS maximum"
+      },
+      "window_tracking": {
+        "title": "Suivi de fenêtre",
+        "enabled": {
+          "label": "Suivre une fenêtre spécifique",
+          "description": "Attache le chat à une fenêtre afin qu'il se déplace, se redimensionne et se masque avec elle."
+        },
+        "target": {
+          "label": "Fenêtre cible",
+          "none": "Aucune",
+          "refresh": "Actualiser la liste des fenêtres"
+        },
+        "anchor": {
+          "label": "Position d'ancrage",
+          "options": {
+            "top_left": "Haut gauche",
+            "top_center": "Haut centre",
+            "top_right": "Haut droite",
+            "bottom_left": "Bas gauche",
+            "bottom_center": "Bas centre",
+            "bottom_right": "Bas droite"
+          }
+        },
+        "scale_with_window": {
+          "label": "Redimensionner avec la fenêtre cible"
+        },
+        "hide_when_unavailable": {
+          "label": "Masquer lorsque la fenêtre cible est réduite ou fermée"
+        }
       }
     },
     "models": {

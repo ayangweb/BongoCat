@@ -30,6 +30,7 @@ pub(crate) struct ProductOverlaySession {
     pub(crate) retry_backoff: FrameRetryBackoff,
     pub(crate) context_menu_sender: Option<SyncSender<OverlayContextMenuRequest>>,
     pub(crate) resize_sender: Option<SyncSender<OverlayResizeOutcome>>,
+    pub(crate) tracking_offset_sender: Option<SyncSender<OverlayTrackingOffsetOutcome>>,
     /// The newest plugin layer, consumed once per tick and drawn as the topmost
     /// layer. `None` disables plugin UI, which is what a build or a test with no
     /// plugin host looks like.
@@ -53,6 +54,9 @@ pub(crate) struct ProductOverlaySession {
     /// "not ours right now".
     pub(crate) idle: IdleHide,
     pub(crate) placement: OverlayPlacementConstraint,
+    pub(crate) window_tracker: WindowTracker,
+    pub(crate) followed_window_level: Option<(u64, i32)>,
+    pub(crate) last_window_level_sync_at: Option<Duration>,
     /// Monotonic base for every time-based rule in this session. The hover fade
     /// and the placement settle delay both measure elapsed time from it, so the
     /// session needs exactly one wall-clock reading at start.
@@ -72,6 +76,7 @@ impl ProductOverlaySession {
         let OverlayInteractionSinks {
             context_menu_sender,
             resize_sender,
+            tracking_offset_sender,
             hud_consumer,
             hud_interaction_sender,
             hud_viewport_reporter,
@@ -167,6 +172,7 @@ impl ProductOverlaySession {
             retry_backoff,
             context_menu_sender,
             resize_sender,
+            tracking_offset_sender,
             hud_consumer,
             hud_interaction_sender,
             hud_viewport_reporter,
@@ -175,6 +181,9 @@ impl ProductOverlaySession {
             hover: PointerHoverHide::default(),
             idle: IdleHide::default(),
             placement: OverlayPlacementConstraint::default(),
+            window_tracker: WindowTracker::default(),
+            followed_window_level: None,
+            last_window_level_sync_at: None,
             session_started: Instant::now(),
         })
     }
@@ -282,12 +291,17 @@ impl ProductOverlaySession {
                     self.frames_presented = self.frames_presented.saturating_add(1);
                 }
                 self.overlay = replacement;
+                self.window_tracker.clear_applied_bounds();
+                self.followed_window_level = None;
+                self.last_window_level_sync_at = None;
                 let mtm = MainThreadMarker::new().ok_or_else(|| {
                     OverlayError::new("macOS overlay settings update lost the main thread")
                 })?;
                 self.refresh_right_button_monitor(mtm);
             } else {
-                if next_options.scale_percent != self.options.scale_percent {
+                if next_options.scale_percent != self.options.scale_percent
+                    && !self.window_tracker.is_scaled_by_tracking()
+                {
                     let bounds = self.window_bounds()?;
                     let bounds = if self.bounds_match_scale(bounds, next_options.scale_percent) {
                         bounds
@@ -296,7 +310,9 @@ impl ProductOverlaySession {
                     };
                     self.overlay.resize(bounds)?;
                 }
-                if next_options.always_on_top != self.options.always_on_top {
+                if next_options.always_on_top != self.options.always_on_top
+                    && self.followed_window_level.is_none()
+                {
                     self.overlay.set_always_on_top(next_options.always_on_top);
                 }
             }
@@ -310,10 +326,100 @@ impl ProductOverlaySession {
         // the frame is drawn, and the window's own size is reported at the same
         // point so the next composed layer matches it.
         self.take_plugin_layer()?;
-        if self.options.keep_inside_screen {
-            let mtm = MainThreadMarker::new().ok_or_else(|| {
-                OverlayError::new("macOS overlay placement check lost the main thread")
-            })?;
+        let mtm = MainThreadMarker::new()
+            .ok_or_else(|| OverlayError::new("macOS overlay tick lost the main thread"))?;
+        let now = self.session_started.elapsed();
+        let tracking_update = if let Some(primary_height) = primary_screen_height(mtm) {
+            let current_appkit = self.window_bounds()?;
+            let current_top_left = flip_vertical_bounds(current_appkit, primary_height)?;
+            let base_size = default_overlay_window_dimensions(self.last_frame.snapshot.canvas);
+            let configured_size = model_window_dimensions(
+                self.last_frame.snapshot.canvas,
+                self.options.scale_percent,
+            );
+            let overlay_dpi_milli =
+                (self.overlay.panel.backingScaleFactor() * 1000.0).round() as u32;
+            let screens_top_left = if runtime_snapshot.window_tracking_settings.enabled {
+                screen_bounds_all_top_left(mtm, primary_height)?
+            } else {
+                Vec::new()
+            };
+            let is_resize_dragging = self
+                .right_button_monitor
+                .as_ref()
+                .is_some_and(RightButtonMonitor::is_resize_dragging);
+            let update = self.window_tracker.observe(
+                &runtime_snapshot.window_tracking_settings,
+                current_top_left,
+                base_size,
+                configured_size,
+                self.options.scale_percent,
+                overlay_dpi_milli,
+                self.options.keep_inside_screen,
+                &screens_top_left,
+                is_resize_dragging,
+                now,
+                query_tracked_window,
+            );
+            if let Some(desired_top_left) = update.bounds {
+                let desired_appkit = flip_vertical_bounds(desired_top_left, primary_height)?;
+                if desired_appkit.width == current_appkit.width
+                    && desired_appkit.height == current_appkit.height
+                {
+                    self.overlay.set_origin(desired_appkit);
+                } else {
+                    self.overlay.resize(desired_appkit)?;
+                }
+                let applied_appkit = self.window_bounds()?;
+                let applied_top_left = flip_vertical_bounds(applied_appkit, primary_height)?;
+                self.window_tracker.record_applied_bounds(applied_top_left);
+            } else if update.restore_configured_scale
+                && (current_appkit.width != configured_size.0
+                    || current_appkit.height != configured_size.1)
+            {
+                let top = i64::from(current_appkit.y) + i64::from(current_appkit.height);
+                let restored_y =
+                    top.saturating_sub(i64::from(configured_size.1))
+                        .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+                self.overlay.resize(OverlayWindowBounds::new(
+                    current_appkit.x,
+                    restored_y,
+                    configured_size.0,
+                    configured_size.1,
+                ))?;
+            }
+            if let Some((offset_x, offset_y)) = update.persisted_offset
+                && let Some(sender) = &self.tracking_offset_sender
+            {
+                let tracking = &runtime_snapshot.window_tracking_settings;
+                let _ = sender.try_send(OverlayTrackingOffsetOutcome {
+                    offset_x,
+                    offset_y,
+                    target_window_id: tracking.target_window_id,
+                    target_owner_name: tracking.target_owner_name.clone(),
+                    target_window_title: tracking.target_window_title.clone(),
+                });
+            }
+            update
+        } else {
+            WindowTrackingUpdate::default()
+        };
+        if let Some((target_id, target_level)) = tracking_update.target_level {
+            let needs_sync = self.followed_window_level != Some((target_id, target_level))
+                || tracking_update.bounds.is_some()
+                || self
+                    .last_window_level_sync_at
+                    .is_none_or(|last| now.saturating_sub(last) >= Duration::from_millis(100));
+            if needs_sync {
+                self.overlay.follow_window_level(target_id, target_level);
+                self.followed_window_level = Some((target_id, target_level));
+                self.last_window_level_sync_at = Some(now);
+            }
+        } else if self.followed_window_level.take().is_some() {
+            self.last_window_level_sync_at = None;
+            self.overlay.set_always_on_top(self.options.always_on_top);
+        }
+        if self.options.keep_inside_screen && !tracking_update.actively_tracking {
             let bounds = self.window_bounds()?;
             // A box that is still outside the displays is only corrected once it
             // has been observed at rest for the settle delay, so a drag that is
@@ -339,7 +445,7 @@ impl ProductOverlaySession {
             runtime_snapshot.platform_input.service_status == PlatformInputServiceStatus::Running,
         )?;
         self.options.maximum_fps = runtime_snapshot.maximum_fps;
-        let overlay_visible = runtime_snapshot.overlay_visible;
+        let overlay_visible = runtime_snapshot.overlay_visible && !tracking_update.hidden_by_target;
         if !overlay_visible {
             self.overlay.set_visible(false)?;
         }
@@ -476,7 +582,15 @@ impl ProductOverlaySession {
                 self.last_frame = frame.clone();
                 self.previous_snapshot = frame.snapshot;
                 self.retry_backoff.record_success();
+                let previous_level = self.followed_window_level.take();
+                self.last_window_level_sync_at = None;
                 self.overlay = replacement;
+                self.window_tracker.clear_applied_bounds();
+                if let Some((target_id, target_level)) = previous_level {
+                    self.overlay.follow_window_level(target_id, target_level);
+                    self.followed_window_level = Some((target_id, target_level));
+                    self.last_window_level_sync_at = Some(now);
+                }
                 let mtm = MainThreadMarker::new().ok_or_else(|| {
                     OverlayError::new("macOS overlay model update lost the main thread")
                 })?;
@@ -522,6 +636,7 @@ impl ProductOverlaySession {
         if !overlay_visible {
             return Ok(OverlayTickOutcome::Hidden);
         }
+        let was_visible = self.overlay.panel.isVisible();
         match self.present_current_frame(self.frames_presented == 0, true) {
             Ok(()) => {}
             Err(error) if error.is_temporary_presentation_unavailable() => {
@@ -530,6 +645,11 @@ impl ProductOverlaySession {
             Err(error) => return Err(error),
         }
         self.frames_presented = self.frames_presented.saturating_add(1);
+        if !was_visible && let Some((target_id, target_level)) = tracking_update.target_level {
+            self.overlay.follow_window_level(target_id, target_level);
+            self.followed_window_level = Some((target_id, target_level));
+            self.last_window_level_sync_at = Some(now);
+        }
         Ok(OverlayTickOutcome::Presented)
     }
 

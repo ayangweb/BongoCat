@@ -133,6 +133,91 @@ pub struct OverlayConfig {
     /// the drag has stopped. This replaces the earlier work-area constraint,
     /// which forbade the desktop chrome strip entirely.
     pub keep_inside_screen: bool,
+    /// Attach the overlay window to a specific application window so the cat
+    /// moves, resizes, and hides alongside it like a widget of that window.
+    #[serde(default)]
+    pub window_tracking: WindowTrackingConfig,
+}
+
+/// Maximum horizontal or vertical offset from a tracked window anchor, in
+/// logical pixels (logical points on macOS; 96-DPI-normalized units on Windows).
+pub const MAXIMUM_WINDOW_TRACKING_OFFSET: i32 = 4_000;
+
+/// Maximum byte length for a persisted tracked window owner name.
+pub const MAXIMUM_WINDOW_TRACKING_OWNER_NAME_BYTES: usize = 256;
+
+/// Maximum byte length for a persisted tracked window title.
+pub const MAXIMUM_WINDOW_TRACKING_TITLE_BYTES: usize = 512;
+
+/// Which corner or edge of the tracked window the overlay anchors to.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, Eq, PartialEq)]
+#[cfg_attr(any(test, feature = "schema-generation"), derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum WindowTrackingAnchor {
+    TopLeft,
+    TopCenter,
+    TopRight,
+    BottomLeft,
+    BottomCenter,
+    #[default]
+    BottomRight,
+}
+
+/// Persisted settings for tracking a specific desktop window.
+#[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
+#[cfg_attr(any(test, feature = "schema-generation"), derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct WindowTrackingConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    /// Owner/application name of the tracked window (for example "Safari" or
+    /// "Visual Studio Code"), persisted so tracking can re-attach after a
+    /// restart when OS window IDs change.
+    #[serde(default)]
+    pub target_owner_name: Option<String>,
+    /// Optional window title used to disambiguate multiple windows belonging
+    /// to the same application.
+    #[serde(default)]
+    pub target_window_title: Option<String>,
+    #[serde(default)]
+    pub anchor: WindowTrackingAnchor,
+    #[serde(default)]
+    #[cfg_attr(
+        any(test, feature = "schema-generation"),
+        schemars(range(min = -4000, max = 4000))
+    )]
+    pub offset_x: i32,
+    #[serde(default)]
+    #[cfg_attr(
+        any(test, feature = "schema-generation"),
+        schemars(range(min = -4000, max = 4000))
+    )]
+    pub offset_y: i32,
+    /// Proportionally resize the cat when the tracked window changes size.
+    #[serde(default = "default_window_tracking_true")]
+    pub scale_with_window: bool,
+    /// Hide the cat when the tracked window is minimized, hidden, or closed.
+    #[serde(default = "default_window_tracking_true")]
+    pub hide_when_target_unavailable: bool,
+}
+
+impl Default for WindowTrackingConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            target_owner_name: None,
+            target_window_title: None,
+            anchor: WindowTrackingAnchor::default(),
+            offset_x: 0,
+            offset_y: 0,
+            scale_with_window: true,
+            hide_when_target_unavailable: true,
+        }
+    }
+}
+
+const fn default_window_tracking_true() -> bool {
+    true
 }
 
 pub const fn default_window_background_color() -> [u8; 3] {
